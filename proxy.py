@@ -10,6 +10,7 @@ HTTP_PORT = 8080
 HTML_PATH = os.path.join(os.path.dirname(__file__), "index.html")
 
 async def handle_ws(ws):
+    print("Browser WS connected")
     reader, writer = await asyncio.open_connection(EMACS_HOST, EMACS_PORT)
     writer.write(b"SYNC\n")
     await writer.drain()
@@ -17,17 +18,20 @@ async def handle_ws(ws):
     async def emacs_to_browser():
         try:
             while line := await reader.readline():
-                await ws.send(line.decode("utf-8", errors="replace"))
-        except Exception:
-            pass
+                decoded = line.decode("utf-8", errors="replace")
+                print("Emacs -> Browser:", decoded[:80].strip())
+                await ws.send(decoded)
+        except Exception as e:
+            print("emacs_to_browser error:", e)
 
     async def browser_to_emacs():
         try:
             async for msg in ws:
+                print("Browser -> Emacs:", msg)
                 writer.write((msg + "\n").encode("utf-8"))
                 await writer.drain()
-        except Exception:
-            pass
+        except Exception as e:
+            print("browser_to_emacs error:", e)
 
     await asyncio.gather(emacs_to_browser(), browser_to_emacs())
     writer.close()
