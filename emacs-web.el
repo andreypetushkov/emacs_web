@@ -6,7 +6,10 @@
 (defvar emacs-web--server nil)
 (defvar emacs-web--pending-keys nil)
 
-(defconst emacs-web--display-attrs '((class color) (min-colors 256) (background dark)))
+(defconst emacs-web--display-attrs
+  '((type graphic) (class color) (min-colors 16777216) (background dark)))
+
+(defvar emacs-web--face-cache (make-hash-table :test 'equal))
 
 (defun emacs-web--color-to-hex (color)
   "Convert Emacs COLOR name or hex string to #rrggbb using pure Elisp."
@@ -21,45 +24,53 @@
                 (round (* (nth 2 rgb) 255)))))))
 
 (defun emacs-web--resolve-face-attrs (face)
-  "Extract plist (:foreground ... :background ... :weight ... :slant ...) from FACE symbol."
-  (let* ((theme-specs (get face 'theme-face))
-         (spec (or (cadr (car theme-specs))
-                   (get face 'face-defface-spec)))
-         (attrs (and spec (face-spec-choose spec nil emacs-web--display-attrs)))
-         (inherit (plist-get attrs :inherit)))
-    (if (and inherit (not (eq inherit 'unspecified)))
-        (let ((parent (if (listp inherit)
-                          (apply #'append (mapcar #'emacs-web--resolve-face-attrs inherit))
-                        (emacs-web--resolve-face-attrs inherit))))
-          (append attrs parent))
-      attrs)))
+  "Extract truecolor plist from FACE symbol across active themes and defface."
+  (let (attrs)
+    (dolist (entry (get face 'theme-face))
+      (when (or (eq (car entry) 'user)
+                (memq (car entry) custom-enabled-themes))
+        (when-let ((chosen (face-spec-choose (cadr entry) nil emacs-web--display-attrs)))
+          (setq attrs (append attrs chosen)))))
+    (when-let ((def-spec (get face 'face-defface-spec))
+               (def-chosen (face-spec-choose def-spec nil emacs-web--display-attrs)))
+      (setq attrs (append attrs def-chosen)))
+    (let ((inherit (plist-get attrs :inherit)))
+      (if (and inherit (not (eq inherit 'unspecified)))
+          (let ((parent (if (listp inherit)
+                            (apply #'append (mapcar #'emacs-web--resolve-face-attrs inherit))
+                          (emacs-web--resolve-face-attrs inherit))))
+            (append attrs parent))
+        attrs))))
 
 (defun emacs-web--face-style (face)
   "Resolve FACE (symbol, list, or plist) into a vector [fg bg bold italic]."
-  (let* ((faces (cond
-                 ((null face) nil)
-                 ((listp face) (if (keywordp (car face)) (list face) face))
-                 (t (list face))))
-         fg bg bold italic)
-    (dolist (f faces)
-      (let ((attrs (cond
-                    ((plistp f) f)
-                    ((facep f) (emacs-web--resolve-face-attrs f)))))
-        (when attrs
-          (unless fg
-            (let ((c (plist-get attrs :foreground)))
-              (when (stringp c) (setq fg (emacs-web--color-to-hex c)))))
-          (unless bg
-            (let ((c (plist-get attrs :background)))
-              (when (stringp c) (setq bg (emacs-web--color-to-hex c)))))
-          (when (memq (plist-get attrs :weight) '(bold extra-bold ultra-bold semi-bold))
-            (setq bold t))
-          (when (memq (plist-get attrs :slant) '(italic oblique))
-            (setq italic t)))))
-    (vector (or fg "")
-            (or bg "")
-            (if bold 1 0)
-            (if italic 1 0))))
+  (or (gethash face emacs-web--face-cache)
+      (let* ((faces (cond
+                     ((null face) nil)
+                     ((listp face) (if (keywordp (car face)) (list face) face))
+                     (t (list face))))
+             fg bg bold italic)
+        (dolist (f faces)
+          (let ((attrs (cond
+                        ((plistp f) f)
+                        ((facep f) (emacs-web--resolve-face-attrs f)))))
+            (when attrs
+              (unless fg
+                (let ((c (plist-get attrs :foreground)))
+                  (when (stringp c) (setq fg (emacs-web--color-to-hex c)))))
+              (unless bg
+                (let ((c (plist-get attrs :background)))
+                  (when (stringp c) (setq bg (emacs-web--color-to-hex c)))))
+              (when (memq (plist-get attrs :weight) '(bold extra-bold ultra-bold semi-bold))
+                (setq bold t))
+              (when (memq (plist-get attrs :slant) '(italic oblique))
+                (setq italic t)))))
+        (puthash face
+                 (vector (or fg "")
+                         (or bg "")
+                         (if bold 1 0)
+                         (if italic 1 0))
+                 emacs-web--face-cache))))
 
 (defun emacs-web--extract-runs (start end)
   "Return a vector of [text fg bg bold italic] runs between START and END."
