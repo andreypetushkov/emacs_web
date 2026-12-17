@@ -26,24 +26,28 @@
 
 (defun emacs-web--spec-matches-p (conds)
   "Return non-nil if face spec CONDS matches a truecolor dark graphic display."
-  (or (eq conds t)
-      (cl-every
-       (lambda (clause)
-         (pcase clause
-           (`(type . ,vals) (memq 'graphic vals))
-           (`(class . ,vals) (memq 'color vals))
-           (`(background . ,vals) (memq 'dark vals))
-           (`(min-colors ,n) (<= n 16777216))
-           (_ t)))
-       conds)))
+  (cond
+   ((memq conds '(t default)) t)
+   ((not (listp conds)) nil)
+   (t
+    (cl-every
+     (lambda (clause)
+       (pcase clause
+         (`(type . ,vals) (memq 'graphic vals))
+         (`(class . ,vals) (memq 'color vals))
+         (`(background . ,vals) (memq 'dark vals))
+         (`(min-colors ,n) (<= n 16777216))
+         (_ t)))
+     conds))))
 
 (defun emacs-web--eval-spec (spec)
   "Evaluate a face SPEC list against a truecolor dark graphic display."
-  (catch 'matched
-    (dolist (entry spec)
-      (when (emacs-web--spec-matches-p (car entry))
-        (throw 'matched (cdr entry))))
-    nil))
+  (when (listp spec)
+    (catch 'matched
+      (dolist (entry spec)
+        (when (and (consp entry) (emacs-web--spec-matches-p (car entry)))
+          (throw 'matched (cdr entry))))
+      nil)))
 
 (defun emacs-web--resolve-face-attrs (face)
   "Extract truecolor plist from FACE symbol across active themes and defface."
