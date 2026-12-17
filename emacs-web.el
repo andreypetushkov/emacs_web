@@ -41,9 +41,14 @@
                  (unread-command-events
                   (append unread-command-events (listify-key-sequence keys))))
             (while unread-command-events
-              (let ((cmd (key-binding (read-key-sequence-vector nil))))
+              (let* ((vec (read-key-sequence-vector nil))
+                     (ev (aref vec (1- (length vec))))
+                     (cmd (key-binding vec)))
                 (when cmd
-                  (call-interactively cmd)))))
+                  (let ((last-command-event ev)
+                        (last-input-event ev))
+                    (call-interactively cmd)
+                    (setq last-command cmd))))))
         (error (message "Web key error (%s): %s" line err))))))
   (emacs-web--send-state))
 
