@@ -39,7 +39,7 @@ function connect() {
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
     if (data.type === "render") {
-      renderBuffer(data.text, data.cursor);
+      renderRuns(data.runs || [], data.cursor);
       modeEl.textContent = data.mode;
       echoEl.textContent = data.echo;
     }
@@ -50,11 +50,48 @@ function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function renderBuffer(text, cursor) {
-  const before = escapeHtml(text.slice(0, cursor));
-  const at = escapeHtml(text[cursor] || " ");
-  const after = escapeHtml(text.slice(cursor + 1));
-  screenEl.innerHTML = `${before}<span class="cursor">${at}</span>${after}`;
+function styleAttr(fg, bg, bold, italic) {
+  let s = "";
+  if (fg) s += `color:${fg};`;
+  if (bg) s += `background:${bg};`;
+  if (bold) s += "font-weight:bold;";
+  if (italic) s += "font-style:italic;";
+  return s ? ` style="${s}"` : "";
+}
+
+function renderRuns(runs, cursor) {
+  let html = "";
+  let pos = 0;
+  let cursorPlaced = false;
+
+  for (const [text, fg, bg, bold, italic] of runs) {
+    const len = text.length;
+    const attr = styleAttr(fg, bg, bold, italic);
+
+    if (!cursorPlaced && cursor >= pos && cursor < pos + len) {
+      const idx = cursor - pos;
+      const before = escapeHtml(text.slice(0, idx));
+      const ch = text[idx];
+      const after = escapeHtml(text.slice(idx + 1));
+
+      if (before) html += `<span${attr}>${before}</span>`;
+      if (ch === "\n") {
+        html += `<span class="cursor"> </span>\n`;
+      } else {
+        html += `<span class="cursor">${escapeHtml(ch)}</span>`;
+      }
+      if (after) html += `<span${attr}>${after}</span>`;
+      cursorPlaced = true;
+    } else {
+      html += `<span${attr}>${escapeHtml(text)}</span>`;
+    }
+    pos += len;
+  }
+
+  if (!cursorPlaced) {
+    html += `<span class="cursor"> </span>`;
+  }
+  screenEl.innerHTML = html;
 }
 
 const SPECIAL_KEYS = {
