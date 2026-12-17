@@ -69,24 +69,31 @@
   (or (gethash face emacs-web--face-cache)
       (let* ((faces (cond
                      ((null face) nil)
-                     ((listp face) (if (keywordp (car face)) (list face) face))
+                     ((and (listp face) (keywordp (car face))) (list face))
+                     ((listp face) face)
                      (t (list face))))
              fg bg bold italic)
         (dolist (f faces)
-          (let ((attrs (cond
-                        ((plistp f) f)
-                        ((facep f) (emacs-web--resolve-face-attrs f)))))
-            (when attrs
-              (unless fg
-                (let ((c (plist-get attrs :foreground)))
-                  (when (stringp c) (setq fg (emacs-web--color-to-hex c)))))
-              (unless bg
-                (let ((c (plist-get attrs :background)))
-                  (when (stringp c) (setq bg (emacs-web--color-to-hex c)))))
-              (when (memq (plist-get attrs :weight) '(bold extra-bold ultra-bold semi-bold))
-                (setq bold t))
-              (when (memq (plist-get attrs :slant) '(italic oblique))
-                (setq italic t)))))
+          (cond
+           ((and (consp f) (eq (car f) 'foreground-color) (stringp (cdr f)))
+            (unless fg (setq fg (emacs-web--color-to-hex (cdr f)))))
+           ((and (consp f) (eq (car f) 'background-color) (stringp (cdr f)))
+            (unless bg (setq bg (emacs-web--color-to-hex (cdr f)))))
+           (t
+            (let ((attrs (cond
+                          ((and (listp f) (keywordp (car f))) f)
+                          ((facep f) (emacs-web--resolve-face-attrs f)))))
+              (when attrs
+                (unless fg
+                  (let ((c (plist-get attrs :foreground)))
+                    (when (stringp c) (setq fg (emacs-web--color-to-hex c)))))
+                (unless bg
+                  (let ((c (plist-get attrs :background)))
+                    (when (stringp c) (setq bg (emacs-web--color-to-hex c)))))
+                (when (memq (plist-get attrs :weight) '(bold extra-bold ultra-bold semi-bold))
+                  (setq bold t))
+                (when (memq (plist-get attrs :slant) '(italic oblique))
+                  (setq italic t)))))))
         (puthash face
                  (vector (or fg "")
                          (or bg "")
