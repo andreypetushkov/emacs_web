@@ -75,9 +75,9 @@ function toEmacsKbd(e) {
   let key = SPECIAL_KEYS[e.key];
   if (!key) {
     // Use physical key code when Option/Cmd alters e.key on macOS
-    if ((e.altKey || e.metaKey) && e.code.startsWith("Key")) {
+    if ((e.altKey || e.metaKey || e.ctrlKey) && e.code.startsWith("Key")) {
       key = e.code.slice(3).toLowerCase();
-      if (e.shiftKey) key = key.toUpperCase();
+      if (e.shiftKey && !e.ctrlKey) key = key.toUpperCase();
     } else if ((e.altKey || e.metaKey) && e.code.startsWith("Digit")) {
       key = e.code.slice(5);
     } else {
