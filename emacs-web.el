@@ -6,24 +6,24 @@
 (defvar emacs-web--server nil)
 (defvar emacs-web--pending-keys nil)
 
+(defconst emacs-web--display-attrs '((class color) (min-colors 256) (background dark)))
+
 (defun emacs-web--color-to-hex (color)
-  "Convert Emacs COLOR name or hex string to #rrggbb, or nil if unspecified."
+  "Convert Emacs COLOR name or hex string to #rrggbb using pure Elisp."
   (when (and (stringp color)
              (not (member color '("unspecified" "unspecified-fg" "unspecified-bg"))))
     (if (string-prefix-p "#" color)
         color
-      (when-let ((rgb (color-values color)))
+      (when-let ((rgb (color-name-to-rgb color)))
         (format "#%02x%02x%02x"
-                (ash (nth 0 rgb) -8)
-                (ash (nth 1 rgb) -8)
-                (ash (nth 2 rgb) -8))))))
-
-(defconst emacs-web--display-attrs '((class color) (min-colors 256) (background dark)))
+                (round (* (nth 0 rgb) 255))
+                (round (* (nth 1 rgb) 255))
+                (round (* (nth 2 rgb) 255)))))))
 
 (defun emacs-web--resolve-face-attrs (face)
   "Extract plist (:foreground ... :background ... :weight ... :slant ...) from FACE symbol."
   (let* ((theme-specs (get face 'theme-face))
-         (spec (or (and theme-specs (cadar theme-specs))
+         (spec (or (cadr (car theme-specs))
                    (get face 'face-defface-spec)))
          (attrs (and spec (face-spec-choose spec nil emacs-web--display-attrs)))
          (inherit (plist-get attrs :inherit)))
