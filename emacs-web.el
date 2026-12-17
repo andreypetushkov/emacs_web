@@ -2,6 +2,7 @@
 (require 'json)
 (require 'color)
 (require 'cl-lib)
+(require 'subr-x)
 
 (defvar emacs-web--client nil)
 (defvar emacs-web--server nil)
@@ -121,7 +122,7 @@
     (vconcat (nreverse runs))))
 
 (defun emacs-web--send-state ()
-  "Serialize main window styled runs and minibuffer/echo area as JSON."
+  "Serialize main window styled runs, region, and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
     (condition-case err
         (let* ((main-win (frame-first-window))
@@ -134,6 +135,12 @@
                (runs (with-current-buffer buf
                        (emacs-web--extract-runs start end)))
                (cursor-offset (max 0 (- pt start)))
+               (reg (with-current-buffer buf
+                      (when (use-region-p)
+                        (vector (max 0 (- (region-beginning) start))
+                                (max 0 (- (region-end) start))))))
+               (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
+                         (if (string-empty-p bg) "#5a5a5a" bg)))
                (mb-win (active-minibuffer-window))
                (echo (cond
                       (mb-win
@@ -147,6 +154,8 @@
                          `((type . "render")
                            (runs . ,runs)
                            (cursor . ,cursor-offset)
+                           (region . ,reg)
+                           (regionBg . ,reg-bg)
                            (echo . ,echo)
                            (mbActive . ,(if mb-win t :json-false))
                            (mode . ,mode)))))
