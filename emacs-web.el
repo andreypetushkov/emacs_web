@@ -3,26 +3,35 @@
 
 (defvar emacs-web--client nil)
 (defvar emacs-web--server nil)
+(defvar emacs-web--pending-keys nil)
 
 (defun emacs-web--send-state ()
-  "Serialize visible window text, cursor, and echo area as JSON."
+  "Serialize main window and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
     (condition-case err
-        (let* ((win (selected-window))
-               (buf (window-buffer win))
-               (start (window-start win))
-               (end (or (window-end win t) (with-current-buffer buf (point-max))))
-               (pt (window-point win))
+        (let* ((main-win (frame-first-window))
+               (buf (window-buffer main-win))
+               (start (window-start main-win))
+               (end (or (window-end main-win t) (with-current-buffer buf (point-max))))
+               (pt (window-point main-win))
                (text (with-current-buffer buf
                        (buffer-substring-no-properties start (min end (point-max)))))
                (cursor-offset (max 0 (- pt start)))
-               (echo (or (current-message) ""))
-               (mode (format-mode-line mode-line-format nil win buf))
+               (mb-win (active-minibuffer-window))
+               (echo (cond
+                      (mb-win
+                       (with-current-buffer (window-buffer mb-win)
+                         (buffer-substring-no-properties (point-min) (point-max))))
+                      (emacs-web--pending-keys
+                       (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
+                      (t (or (current-message) ""))))
+               (mode (format-mode-line mode-line-format nil main-win buf))
                (payload (json-encode
                          `((type . "render")
                            (text . ,text)
                            (cursor . ,cursor-offset)
                            (echo . ,echo)
+                           (mbActive . ,(if mb-win t :json-false))
                            (mode . ,mode)))))
           (process-send-string emacs-web--client (concat payload "\n")))
       (error
@@ -35,21 +44,32 @@
     (cond
      ((string= line "SYNC")
       (emacs-web--send-state))
+     ((string= line "C-g")
+      (setq emacs-web--pending-keys nil)
+      (if (active-minibuffer-window)
+          (abort-recursive-edit)
+        (ignore-errors (keyboard-quit))))
      (t
       (condition-case err
-          (let* ((keys (kbd line))
-                 (unread-command-events
-                  (append unread-command-events (listify-key-sequence keys))))
-            (while unread-command-events
-              (let* ((vec (read-key-sequence-vector nil))
-                     (ev (aref vec (1- (length vec))))
-                     (cmd (key-binding vec)))
-                (when cmd
-                  (let ((last-command-event ev)
-                        (last-input-event ev))
-                    (call-interactively cmd)
-                    (setq last-command cmd))))))
-        (error (message "Web key error (%s): %s" line err))))))
+          (let* ((events (listify-key-sequence (kbd line)))
+                 (seq (vconcat (append emacs-web--pending-keys events)))
+                 (binding (key-binding seq t)))
+            (cond
+             ((keymapp binding)
+              (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
+             ((commandp binding)
+              (setq emacs-web--pending-keys nil)
+              (let* ((ev (aref seq (1- (length seq))))
+                     (last-command-event ev)
+                     (last-input-event ev))
+                (call-interactively binding)
+                (setq last-command binding)))
+             (t
+              (setq emacs-web--pending-keys nil)
+              (message "%s is undefined" (key-description seq)))))
+        (error
+         (setq emacs-web--pending-keys nil)
+         (message "Web key error (%s): %s" line err))))))
   (emacs-web--send-state))
 
 (defun emacs-web-start (&optional port)
