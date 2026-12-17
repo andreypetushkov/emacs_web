@@ -171,19 +171,19 @@
         (cond
          ((string= line "SYNC")
           (emacs-web--send-state))
-          ((or (string= line "C-g") (string= line "C-G"))
+         ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
+          (setq quit-flag nil)
           (message "Quit")
           (run-at-time 0 nil #'emacs-web--send-state)
           (if-let ((mb (active-minibuffer-window)))
               (with-selected-window mb
                 (abort-recursive-edit))
-            (with-current-buffer (window-buffer (selected-window))
-              (deactivate-mark)
-              (ignore-errors (keyboard-quit)))))
+            (with-selected-window (selected-window)
+              (deactivate-mark))))
          (t
           (condition-case err
-              (with-current-buffer (window-buffer (selected-window))
+              (with-selected-window (selected-window)
                 (let* ((events (listify-key-sequence (kbd line)))
                        (seq (vconcat (append emacs-web--pending-keys events)))
                        (binding (key-binding seq t)))
