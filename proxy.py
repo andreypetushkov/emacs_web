@@ -32,11 +32,11 @@ async def handle_ws(ws):
     await asyncio.gather(emacs_to_browser(), browser_to_emacs())
     writer.close()
 
-def process_request(connection, request):
-    if request.headers.get("Upgrade", "").lower() != "websocket":
+async def process_request(path, request_headers):
+    if request_headers.get("Upgrade", "").lower() != "websocket":
         with open(HTML_PATH, "rb") as f:
             body = f.read()
-        return connection.respond(HTTPStatus.OK, body.decode("utf-8"))
+        return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8")], body
     return None
 
 async def main():
