@@ -18,6 +18,22 @@
                 (ash (nth 1 rgb) -8)
                 (ash (nth 2 rgb) -8))))))
 
+(defconst emacs-web--display-attrs '((class color) (min-colors 256) (background dark)))
+
+(defun emacs-web--resolve-face-attrs (face)
+  "Extract plist (:foreground ... :background ... :weight ... :slant ...) from FACE symbol."
+  (let* ((theme-specs (get face 'theme-face))
+         (spec (or (and theme-specs (cadar theme-specs))
+                   (get face 'face-defface-spec)))
+         (attrs (and spec (face-spec-choose spec nil emacs-web--display-attrs)))
+         (inherit (plist-get attrs :inherit)))
+    (if (and inherit (not (eq inherit 'unspecified)))
+        (let ((parent (if (listp inherit)
+                          (apply #'append (mapcar #'emacs-web--resolve-face-attrs inherit))
+                        (emacs-web--resolve-face-attrs inherit))))
+          (append attrs parent))
+      attrs)))
+
 (defun emacs-web--face-style (face)
   "Resolve FACE (symbol, list, or plist) into a vector [fg bg bold italic]."
   (let* ((faces (cond
@@ -26,21 +42,20 @@
                  (t (list face))))
          fg bg bold italic)
     (dolist (f faces)
-      (cond
-       ((plistp f)
-        (unless fg (setq fg (emacs-web--color-to-hex (plist-get f :foreground))))
-        (unless bg (setq bg (emacs-web--color-to-hex (plist-get f :background))))
-        (when (memq (plist-get f :weight) '(bold extra-bold ultra-bold semi-bold))
-          (setq bold t))
-        (when (memq (plist-get f :slant) '(italic oblique))
-          (setq italic t)))
-       ((facep f)
-        (unless fg (setq fg (emacs-web--color-to-hex (face-foreground f nil t))))
-        (unless bg (setq bg (emacs-web--color-to-hex (face-background f nil t))))
-        (when (memq (face-attribute f :weight nil t) '(bold extra-bold ultra-bold semi-bold))
-          (setq bold t))
-        (when (memq (face-attribute f :slant nil t) '(italic oblique))
-          (setq italic t)))))
+      (let ((attrs (cond
+                    ((plistp f) f)
+                    ((facep f) (emacs-web--resolve-face-attrs f)))))
+        (when attrs
+          (unless fg
+            (let ((c (plist-get attrs :foreground)))
+              (when (stringp c) (setq fg (emacs-web--color-to-hex c)))))
+          (unless bg
+            (let ((c (plist-get attrs :background)))
+              (when (stringp c) (setq bg (emacs-web--color-to-hex c)))))
+          (when (memq (plist-get attrs :weight) '(bold extra-bold ultra-bold semi-bold))
+            (setq bold t))
+          (when (memq (plist-get attrs :slant) '(italic oblique))
+            (setq italic t)))))
     (vector (or fg "")
             (or bg "")
             (if bold 1 0)
