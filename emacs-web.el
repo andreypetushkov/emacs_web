@@ -1,13 +1,14 @@
 ;;; emacs-web.el --- Headless UI bridge with faces -*- lexical-binding: t; -*-
 (require 'json)
 (require 'color)
+(require 'cl-lib)
 
 (defvar emacs-web--client nil)
 (defvar emacs-web--server nil)
 (defvar emacs-web--pending-keys nil)
 
-(defconst emacs-web--display-attrs
-  '((type graphic) (class color) (min-colors 16777216) (background dark)))
+;;(defconst emacs-web--display-attrs
+;;  '((type graphic) (class color) (min-colors 16777216) (background dark)))
 
 (defvar emacs-web--face-cache (make-hash-table :test 'equal))
 
@@ -23,16 +24,37 @@
                 (round (* (nth 1 rgb) 255))
                 (round (* (nth 2 rgb) 255)))))))
 
+(defun emacs-web--spec-matches-p (conds)
+  "Return non-nil if face spec CONDS matches a truecolor dark graphic display."
+  (or (eq conds t)
+      (cl-every
+       (lambda (clause)
+         (pcase clause
+           (`(type . ,vals) (memq 'graphic vals))
+           (`(class . ,vals) (memq 'color vals))
+           (`(background . ,vals) (memq 'dark vals))
+           (`(min-colors ,n) (<= n 16777216))
+           (_ t)))
+       conds)))
+
+(defun emacs-web--eval-spec (spec)
+  "Evaluate a face SPEC list against a truecolor dark graphic display."
+  (catch 'matched
+    (dolist (entry spec)
+      (when (emacs-web--spec-matches-p (car entry))
+        (throw 'matched (cdr entry))))
+    nil))
+
 (defun emacs-web--resolve-face-attrs (face)
   "Extract truecolor plist from FACE symbol across active themes and defface."
   (let (attrs)
     (dolist (entry (get face 'theme-face))
       (when (or (eq (car entry) 'user)
                 (memq (car entry) custom-enabled-themes))
-        (when-let ((chosen (face-spec-choose (cadr entry) nil emacs-web--display-attrs)))
+        (when-let ((chosen (emacs-web--eval-spec (cadr entry))))
           (setq attrs (append attrs chosen)))))
     (when-let ((def-spec (get face 'face-defface-spec))
-               (def-chosen (face-spec-choose def-spec nil emacs-web--display-attrs)))
+               (def-chosen (emacs-web--eval-spec def-spec)))
       (setq attrs (append attrs def-chosen)))
     (let ((inherit (plist-get attrs :inherit)))
       (if (and inherit (not (eq inherit 'unspecified)))
