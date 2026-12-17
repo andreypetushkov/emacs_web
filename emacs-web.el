@@ -44,29 +44,32 @@
     (cond
      ((string= line "SYNC")
       (emacs-web--send-state))
-     ((string= line "C-g")
+     ((or (string= line "C-g") (string= line "C-G"))
       (setq emacs-web--pending-keys nil)
-      (if (active-minibuffer-window)
-          (abort-recursive-edit)
+      (message "Quit")
+      (if-let ((mb (active-minibuffer-window)))
+          (with-selected-window mb
+            (abort-recursive-edit))
         (ignore-errors (keyboard-quit))))
      (t
       (condition-case err
-          (let* ((events (listify-key-sequence (kbd line)))
-                 (seq (vconcat (append emacs-web--pending-keys events)))
-                 (binding (key-binding seq t)))
-            (cond
-             ((keymapp binding)
-              (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-             ((commandp binding)
-              (setq emacs-web--pending-keys nil)
-              (let* ((ev (aref seq (1- (length seq))))
-                     (last-command-event ev)
-                     (last-input-event ev))
-                (call-interactively binding)
-                (setq last-command binding)))
-             (t
-              (setq emacs-web--pending-keys nil)
-              (message "%s is undefined" (key-description seq)))))
+          (with-current-buffer (window-buffer (selected-window))
+            (let* ((events (listify-key-sequence (kbd line)))
+                   (seq (vconcat (append emacs-web--pending-keys events)))
+                   (binding (key-binding seq t)))
+              (cond
+               ((keymapp binding)
+                (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
+               ((commandp binding)
+                (setq emacs-web--pending-keys nil)
+                (let* ((ev (aref seq (1- (length seq))))
+                       (last-command-event ev)
+                       (last-input-event ev))
+                  (call-interactively binding)
+                  (setq last-command binding)))
+               (t
+                (setq emacs-web--pending-keys nil)
+                (message "%s is undefined" (key-description seq))))))
         (error
          (setq emacs-web--pending-keys nil)
          (message "Web key error (%s): %s" line err))))))
