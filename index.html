@@ -39,7 +39,7 @@ function connect() {
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
     if (data.type === "render") {
-      renderRuns(data.runs || [], data.cursor);
+      renderRuns(data.runs || [], data.cursor, data.region, data.regionBg || "#5a5a5a");
       modeEl.textContent = data.mode;
       echoEl.textContent = data.echo;
     }
@@ -59,33 +59,45 @@ function styleAttr(fg, bg, bold, italic) {
   return s ? ` style="${s}"` : "";
 }
 
-function renderRuns(runs, cursor) {
+function renderRuns(runs, cursor, region, regionBg) {
+  const [regStart, regEnd] = Array.isArray(region) ? region : [-1, -1];
   let html = "";
   let pos = 0;
   let cursorPlaced = false;
 
   for (const [text, fg, bg, bold, italic] of runs) {
     const len = text.length;
-    const attr = styleAttr(fg, bg, bold, italic);
+    const runEnd = pos + len;
 
-    if (!cursorPlaced && cursor >= pos && cursor < pos + len) {
-      const idx = cursor - pos;
-      const before = escapeHtml(text.slice(0, idx));
-      const ch = text[idx];
-      const after = escapeHtml(text.slice(idx + 1));
+    // Collect split points inside this run for region start, region end, and cursor
+    const cuts = new Set([pos, runEnd]);
+    if (regStart > pos && regStart < runEnd) cuts.add(regStart);
+    if (regEnd > pos && regEnd < runEnd) cuts.add(regEnd);
+    if (cursor > pos && cursor < runEnd) cuts.add(cursor);
+    if (cursor + 1 > pos && cursor + 1 < runEnd) cuts.add(cursor + 1);
 
-      if (before) html += `<span${attr}>${before}</span>`;
-      if (ch === "\n") {
-        html += `<span class="cursor"> </span>\n`;
+    const points = Array.from(cuts).sort((a, b) => a - b);
+
+    for (let i = 0; i < points.length - 1; i++) {
+      const segStart = points[i];
+      const segEnd = points[i + 1];
+      const slice = text.slice(segStart - pos, segEnd - pos);
+      const inRegion = regStart >= 0 && segStart >= regStart && segEnd <= regEnd;
+      const effectiveBg = inRegion ? regionBg : bg;
+      const attr = styleAttr(fg, effectiveBg, bold, italic);
+
+      if (!cursorPlaced && segStart === cursor) {
+        if (slice === "\n") {
+          html += `<span class="cursor"> </span>\n`;
+        } else {
+          html += `<span class="cursor">${escapeHtml(slice)}</span>`;
+        }
+        cursorPlaced = true;
       } else {
-        html += `<span class="cursor">${escapeHtml(ch)}</span>`;
+        html += `<span${attr}>${escapeHtml(slice)}</span>`;
       }
-      if (after) html += `<span${attr}>${after}</span>`;
-      cursorPlaced = true;
-    } else {
-      html += `<span${attr}>${escapeHtml(text)}</span>`;
     }
-    pos += len;
+    pos = runEnd;
   }
 
   if (!cursorPlaced) {
