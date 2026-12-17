@@ -1,21 +1,79 @@
-;;; emacs-web.el --- Minimal headless UI bridge -*- lexical-binding: t; -*-
+;;; emacs-web.el --- Headless UI bridge with faces -*- lexical-binding: t; -*-
 (require 'json)
+(require 'color)
 
 (defvar emacs-web--client nil)
 (defvar emacs-web--server nil)
 (defvar emacs-web--pending-keys nil)
 
+(defun emacs-web--color-to-hex (color)
+  "Convert Emacs COLOR name or hex string to #rrggbb, or nil if unspecified."
+  (when (and (stringp color)
+             (not (member color '("unspecified" "unspecified-fg" "unspecified-bg"))))
+    (if (string-prefix-p "#" color)
+        color
+      (when-let ((rgb (color-values color)))
+        (format "#%02x%02x%02x"
+                (ash (nth 0 rgb) -8)
+                (ash (nth 1 rgb) -8)
+                (ash (nth 2 rgb) -8))))))
+
+(defun emacs-web--face-style (face)
+  "Resolve FACE (symbol, list, or plist) into a vector [fg bg bold italic]."
+  (let* ((faces (cond
+                 ((null face) nil)
+                 ((listp face) (if (keywordp (car face)) (list face) face))
+                 (t (list face))))
+         fg bg bold italic)
+    (dolist (f faces)
+      (cond
+       ((plistp f)
+        (unless fg (setq fg (emacs-web--color-to-hex (plist-get f :foreground))))
+        (unless bg (setq bg (emacs-web--color-to-hex (plist-get f :background))))
+        (when (memq (plist-get f :weight) '(bold extra-bold ultra-bold semi-bold))
+          (setq bold t))
+        (when (memq (plist-get f :slant) '(italic oblique))
+          (setq italic t)))
+       ((facep f)
+        (unless fg (setq fg (emacs-web--color-to-hex (face-foreground f nil t))))
+        (unless bg (setq bg (emacs-web--color-to-hex (face-background f nil t))))
+        (when (memq (face-attribute f :weight nil t) '(bold extra-bold ultra-bold semi-bold))
+          (setq bold t))
+        (when (memq (face-attribute f :slant nil t) '(italic oblique))
+          (setq italic t)))))
+    (vector (or fg "")
+            (or bg "")
+            (if bold 1 0)
+            (if italic 1 0))))
+
+(defun emacs-web--extract-runs (start end)
+  "Return a vector of [text fg bg bold italic] runs between START and END."
+  (when (bound-and-true-p font-lock-mode)
+    (ignore-errors (font-lock-ensure start end)))
+  (let ((pos start)
+        runs)
+    (while (< pos end)
+      (let* ((next (next-single-property-change pos 'face nil end))
+             (face (get-text-property pos 'face))
+             (chunk (buffer-substring-no-properties pos next))
+             (style (emacs-web--face-style face)))
+        (push (vconcat (vector chunk) style) runs)
+        (setq pos next)))
+    (vconcat (nreverse runs))))
+
 (defun emacs-web--send-state ()
-  "Serialize main window and minibuffer/echo area as JSON."
+  "Serialize main window styled runs and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
     (condition-case err
         (let* ((main-win (frame-first-window))
                (buf (window-buffer main-win))
                (start (window-start main-win))
-               (end (or (window-end main-win t) (with-current-buffer buf (point-max))))
+               (end (min (or (window-end main-win t)
+                             (with-current-buffer buf (point-max)))
+                         (with-current-buffer buf (point-max))))
                (pt (window-point main-win))
-               (text (with-current-buffer buf
-                       (buffer-substring-no-properties start (min end (point-max)))))
+               (runs (with-current-buffer buf
+                       (emacs-web--extract-runs start end)))
                (cursor-offset (max 0 (- pt start)))
                (mb-win (active-minibuffer-window))
                (echo (cond
@@ -28,7 +86,7 @@
                (mode (format-mode-line mode-line-format nil main-win buf))
                (payload (json-encode
                          `((type . "render")
-                           (text . ,text)
+                           (runs . ,runs)
                            (cursor . ,cursor-offset)
                            (echo . ,echo)
                            (mbActive . ,(if mb-win t :json-false))
@@ -80,6 +138,9 @@
 (defun emacs-web-start (&optional port)
   "Start the Emacs web bridge TCP server on PORT (default 9999)."
   (interactive)
+  ;; Load a dark theme suited for daemon mode so faces have rich hex colors
+  (unless custom-enabled-themes
+    (load-theme 'modus-vivendi t))
   (when emacs-web--server (delete-process emacs-web--server))
   (setq emacs-web--server
         (make-network-process
