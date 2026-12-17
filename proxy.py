@@ -1,0 +1,50 @@
+import asyncio
+import os
+from http import HTTPStatus
+import websockets
+
+EMACS_HOST = "127.0.0.1"
+EMACS_PORT = 9999
+HTTP_PORT = 8080
+
+HTML_PATH = os.path.join(os.path.dirname(__file__), "index.html")
+
+async def handle_ws(ws):
+    reader, writer = await asyncio.open_connection(EMACS_HOST, EMACS_PORT)
+    writer.write(b"SYNC\n")
+    await writer.drain()
+
+    async def emacs_to_browser():
+        try:
+            while line := await reader.readline():
+                await ws.send(line.decode("utf-8", errors="replace"))
+        except Exception:
+            pass
+
+    async def browser_to_emacs():
+        try:
+            async for msg in ws:
+                writer.write((msg + "\n").encode("utf-8"))
+                await writer.drain()
+        except Exception:
+            pass
+
+    await asyncio.gather(emacs_to_browser(), browser_to_emacs())
+    writer.close()
+
+def process_request(connection, request):
+    if request.headers.get("Upgrade", "").lower() != "websocket":
+        with open(HTML_PATH, "rb") as f:
+            body = f.read()
+        return connection.respond(HTTPStatus.OK, body.decode("utf-8"))
+    return None
+
+async def main():
+    async with websockets.serve(
+        handle_ws, "127.0.0.1", HTTP_PORT, process_request=process_request
+    ):
+        print(f"Serving UI on http://127.0.0.1:{HTTP_PORT}")
+        await asyncio.Future()
+
+if __name__ == "__main__":
+    asyncio.run(main())
