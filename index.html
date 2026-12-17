@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Emacs Web</title>
+<style>
+  body {
+    margin: 0; background: #1e1e2e; color: #cdd6f4;
+    font-family: "Menlo", "Monaco", monospace; font-size: 14px;
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+  }
+  #screen {
+    flex: 1; padding: 12px; white-space: pre-wrap; word-break: break-all;
+    overflow: hidden; outline: none; line-height: 1.4;
+  }
+  .cursor { background: #f5e0dc; color: #1e1e2e; }
+  #modeline { background: #313244; color: #bac2de; padding: 3px 10px; font-weight: bold; }
+  #echo { background: #181825; color: #a6e3a1; padding: 3px 10px; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<div id="screen" tabindex="0">Connecting...</div>
+<div id="modeline"></div>
+<div id="echo"></div>
+
+<script>
+const screenEl = document.getElementById("screen");
+const modeEl = document.getElementById("modeline");
+const echoEl = document.getElementById("echo");
+let ws;
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { echoEl.textContent = "Connected"; screenEl.focus(); };
+  ws.onclose = () => {
+    echoEl.textContent = "Disconnected. Reconnecting...";
+    setTimeout(connect, 1000);
+  };
+  ws.onmessage = (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.type === "render") {
+      renderBuffer(data.text, data.cursor);
+      modeEl.textContent = data.mode;
+      echoEl.textContent = data.echo;
+    }
+  };
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderBuffer(text, cursor) {
+  const before = escapeHtml(text.slice(0, cursor));
+  const at = escapeHtml(text[cursor] || " ");
+  const after = escapeHtml(text.slice(cursor + 1));
+  screenEl.innerHTML = `${before}<span class="cursor">${at}</span>${after}`;
+}
+
+const SPECIAL_KEYS = {
+  Enter: "RET", Tab: "TAB", Backspace: "DEL", Escape: "ESC",
+  ArrowUp: "<up>", ArrowDown: "<down>", ArrowLeft: "<left>", ArrowRight: "<right>",
+  Home: "<home>", End: "<end>", PageUp: "<prior>", PageDown: "<next>",
+  Delete: "<delete>", Insert: "<insert>", " ": "SPC"
+};
+
+function toEmacsKbd(e) {
+  if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return null;
+
+  let mods = "";
+  if (e.ctrlKey) mods += "C-";
+  if (e.altKey)  mods += "M-";
+  if (e.metaKey) mods += "s-";
+
+  let key = SPECIAL_KEYS[e.key];
+  if (!key) {
+    // Use physical key code when Option/Cmd alters e.key on macOS
+    if ((e.altKey || e.metaKey) && e.code.startsWith("Key")) {
+      key = e.code.slice(3).toLowerCase();
+      if (e.shiftKey) key = key.toUpperCase();
+    } else if ((e.altKey || e.metaKey) && e.code.startsWith("Digit")) {
+      key = e.code.slice(5);
+    } else {
+      key = e.key;
+    }
+  }
+
+  // Explicitly preserve Shift on special keys like C-S-<end>
+  if (e.shiftKey && SPECIAL_KEYS[e.key]) {
+    mods += "S-";
+  }
+
+  return mods + key;
+}
+
+window.addEventListener("keydown", (e) => {
+  const kbd = toEmacsKbd(e);
+  if (!kbd) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(kbd);
+  }
+}, true);
+
+connect();
+</script>
+</body>
+</html>
