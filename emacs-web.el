@@ -179,27 +179,33 @@
           (if-let ((mb (active-minibuffer-window)))
               (with-selected-window mb
                 (abort-recursive-edit))
-            (with-selected-window (selected-window)
+            (with-selected-window (if (window-minibuffer-p (selected-window))
+                                      (frame-first-window)
+                                    (selected-window))
               (deactivate-mark))))
          (t
           (condition-case err
-              (with-selected-window (selected-window)
-                (let* ((events (listify-key-sequence (kbd line)))
-                       (seq (vconcat (append emacs-web--pending-keys events)))
-                       (binding (key-binding seq t)))
-                  (cond
-                   ((keymapp binding)
-                    (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-                   ((commandp binding)
-                    (setq emacs-web--pending-keys nil)
-                    (let* ((ev (aref seq (1- (length seq))))
-                           (last-command-event ev)
-                           (last-input-event ev))
-                      (call-interactively binding)
-                      (setq last-command binding)))
-                   (t
-                    (setq emacs-web--pending-keys nil)
-                    (message "%s is undefined" (key-description seq))))))
+              (let ((target-win (or (active-minibuffer-window)
+                                    (if (window-minibuffer-p (selected-window))
+                                        (frame-first-window)
+                                      (selected-window)))))
+                (with-selected-window target-win
+                  (let* ((events (listify-key-sequence (kbd line)))
+                         (seq (vconcat (append emacs-web--pending-keys events)))
+                         (binding (key-binding seq t)))
+                    (cond
+                     ((keymapp binding)
+                      (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
+                     ((commandp binding)
+                      (setq emacs-web--pending-keys nil)
+                      (let* ((ev (aref seq (1- (length seq))))
+                             (last-command-event ev)
+                             (last-input-event ev))
+                        (call-interactively binding)
+                        (setq last-command binding)))
+                     (t
+                      (setq emacs-web--pending-keys nil)
+                      (message "%s is undefined" (key-description seq)))))))
             (error
              (setq emacs-web--pending-keys nil)
              (message "Web key error (%s): %s" line err))))))
