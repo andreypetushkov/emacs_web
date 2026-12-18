@@ -293,13 +293,16 @@
                     (cond
                      ((keymapp binding)
                       (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-                     ((commandp binding)
-                      (setq emacs-web--pending-keys nil)
-                      (let* ((ev (aref seq (1- (length seq))))
-                             (last-command-event ev)
-                             (last-input-event ev))
-                        (call-interactively binding)
-                        (setq last-command binding)))
+                    ((commandp binding)
+                    (setq emacs-web--pending-keys nil)
+                    (let* ((ev (aref seq (1- (length seq))))
+                           (last-command-event ev)
+                           (last-input-event ev)
+                           (this-command binding)
+                           (real-this-command binding))
+                      (call-interactively binding)
+                      (setq last-command this-command
+                            real-last-command real-this-command)))
                      (t
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
