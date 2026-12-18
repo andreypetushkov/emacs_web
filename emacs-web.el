@@ -7,6 +7,8 @@
 (defvar emacs-web--client nil)
 (defvar emacs-web--server nil)
 (defvar emacs-web--pending-keys nil)
+(defvar emacs-web--viewport-rows nil)
+
 
 ;;(defconst emacs-web--display-attrs
 ;;  '((type graphic) (class color) (min-colors 16777216) (background dark)))
@@ -124,7 +126,7 @@
 (defun emacs-web--compute-visible-range (win)
   "Compute exact (START . END) buffer positions for WIN based on its body height/width."
   (with-selected-window win
-    (let* ((height (max 1 (window-body-height win)))
+    (let* ((height (max 1 (or emacs-web--viewport-rows (window-body-height win))))
            (width (max 10 (window-body-width win)))
            (pt (point))
            (start (window-start win)))
@@ -233,10 +235,11 @@
           (emacs-web--send-state))
          ((string-prefix-p "RESIZE " line)
           (let* ((parts (split-string line " " t))
-                 (cols (max 10 (string-to-number (nth 1 parts))))
-                 (rows (max 4 (string-to-number (nth 2 parts))))
-                 (frame (window-frame (frame-first-window))))
-            (set-frame-size frame cols rows)))
+             (cols (max 10 (string-to-number (nth 1 parts))))
+             (vis-rows (max 4 (string-to-number (nth 2 parts))))
+             (frame (window-frame (frame-first-window))))
+        (setq emacs-web--viewport-rows vis-rows)
+        (set-frame-size frame cols (+ vis-rows 2))))
          ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
           (setq quit-flag nil)
