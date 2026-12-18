@@ -310,6 +310,7 @@
                (when (use-region-p)
                  (delete-region (region-beginning) (region-end)))
                (insert text)
+               (undo-boundary)
                (let ((interprogram-cut-function nil))
                  (kill-new text))
                (unless (window-minibuffer-p target-win)
@@ -353,14 +354,17 @@
                              (last-input-event ev)
                              (this-command binding)
                              (real-this-command binding))
-                            (goto-char (window-point target-win))
-                            (call-interactively binding)
-                            (let ((cur-win (selected-window)))
-                              (unless (window-minibuffer-p cur-win)
-                                (set-window-point cur-win (point))))
+                        (goto-char (window-point target-win))
+                        (call-interactively binding)
+                        (undo-boundary)
+                        (when deactivate-mark
+                          (deactivate-mark))
+                        (let ((cur-win (selected-window)))
+                          (unless (window-minibuffer-p cur-win)
+                            (set-window-point cur-win (point))))
                         (setq last-command this-command
-                              real-last-command real-this-command)))
-                     (t
+                              real-last-command real-this-command)))                      
+                      (t
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
             (error
