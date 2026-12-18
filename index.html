@@ -112,6 +112,8 @@ function connect() {
     if (data.type === "render") {
       renderWorkspace(data.windows || []);
       renderMinibuffer(data.echo || "", data.mbActive, data.mbCursor, data.completions);
+    } else if (data.type === "copy") {
+      writeBrowserClipboard(data.text || "");
     }
   };
 }
@@ -465,15 +467,64 @@ function scrollToTrackY(clientY) {
   }
 }
 
-window.addEventListener("keydown", (e) => {
+let lastEmacsCopy = "";
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+async function writeBrowserClipboard(text) {
+  lastEmacsCopy = text;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (_) {
+    // Fallback if browser blocks async clipboard outside user gesture
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    workspaceEl.focus();
+  }
+}
+
+window.addEventListener("keydown", async (e) => {
+  // Let native Cmd+V (macOS) trigger the "paste" event listener above
+  if (e.metaKey && e.code === "KeyV") return;
+
   const kbd = toEmacsKbd(e);
   if (!kbd) return;
   e.preventDefault();
   e.stopPropagation();
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(kbd);
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+  if (kbd === "C-y" && navigator.clipboard && navigator.clipboard.readText) {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (clipText && clipText !== lastEmacsCopy) {
+        lastEmacsCopy = clipText;
+        ws.send(`SET_CLIP ${toBase64Utf8(clipText)}`);
+      }
+    } catch (_) {
+      // Ignore if browser denies readText; Emacs will yank from its own kill-ring
+    }
   }
+  ws.send(kbd);
 }, true);
+
+window.addEventListener("paste", (e) => {
+  const text = (e.clipboardData || window.clipboardData)?.getData("text");
+  if (text && ws && ws.readyState === WebSocket.OPEN) {
+    e.preventDefault();
+    ws.send(`PASTE ${toBase64Utf8(text)}`);
+  }
+});
 
 connect();
 </script>
