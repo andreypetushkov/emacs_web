@@ -305,16 +305,18 @@
                               (with-current-buffer (window-buffer mb-win)
                                 (max 0 (- (window-point mb-win) (point-min))))
                             -1))
+
                (echo (cond
-                      (mb-win
-                       (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
-                      (emacs-web--pending-keys
-                       (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
-                      (prefix-arg
-                       (format "C-u %s-" prefix-arg))
-                      ((bound-and-true-p isearch-mode)
-                       (or saved-msg (concat (isearch-message-prefix) isearch-string)))
-                      (t (or saved-msg ""))))
+                   (mb-win
+                    (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
+                   (emacs-web--pending-keys
+                    (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
+                   (emacs-web--prefix-arg
+                    (format "C-u %s-" emacs-web--prefix-arg))
+                   ((bound-and-true-p isearch-mode)
+                    (or saved-msg (concat (isearch-message-prefix) isearch-string)))
+                   (t (or saved-msg ""))))
+               
                (completions (if mb-win (emacs-web--completions-text) nil))
                (payload (json-encode
                          `((type . "render")
@@ -447,7 +449,7 @@
             (unless (equal text (car kill-ring))
               (kill-new text))))
 
-          ((or (string= line "C-g") (string= line "C-G"))
+      ((or (string= line "C-g") (string= line "C-G"))
        (setq emacs-web--pending-keys nil
              emacs-web--prefix-arg nil
              prefix-arg nil
@@ -469,7 +471,8 @@
               ((consp emacs-web--prefix-arg) (list (* 4 (car emacs-web--prefix-arg))))
               ((eq emacs-web--prefix-arg '-) '(-4))
               (t '(4)))))
-      ((and emacs-web--prefix-arg (null emacs-web--pending-keys)
+      ((and emacs-web--prefix-arg
+            (null emacs-web--pending-keys)
             (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
        (if (string= line "-")
            (setq emacs-web--prefix-arg
