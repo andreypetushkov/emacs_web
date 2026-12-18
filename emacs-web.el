@@ -170,13 +170,12 @@
             (setq end (point))))
         (cons start (max end (point)))))))
 
-(defun emacs-web--serialize-window (win idx active-win reg-bg)
+(defun emacs-web--serialize-window (win idx active-win reg-bg fh)
   "Serialize a single Emacs window WIN at index IDX into an alist."
   (let* ((buf (window-buffer win))
          (edges (window-edges win))
          (frame (window-frame win))
          (fw (max 1 (frame-width frame)))
-         (fh (max 1 (- (frame-height frame) 1))) ;; exclude minibuffer row
          (left (/ (float (nth 0 edges)) fw))
          (top (/ (float (nth 1 edges)) fh))
          (width (/ (float (- (nth 2 edges) (nth 0 edges))) fw))
@@ -233,9 +232,10 @@
                              (selected-window)))
                (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
                          (if (equal bg "") "#5a5a5a" bg)))
+               (fh (max 1 (apply #'max (mapcar (lambda (w) (nth 3 (window-edges w))) wins))))
                (win-payloads (let ((i 0) res)
                                (dolist (w wins)
-                                 (push (emacs-web--serialize-window w i active-win reg-bg) res)
+                                 (push (emacs-web--serialize-window w i active-win reg-bg fh) res)
                                  (setq i (1+ i)))
                                (vconcat (nreverse res))))
                (mb-win (active-minibuffer-window))
