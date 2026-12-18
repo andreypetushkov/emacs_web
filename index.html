@@ -64,6 +64,7 @@ function connect() {
     if (data.type === "render") {
       renderRuns(data.runs || [], data.cursor, data.region, data.regionBg || "#5a5a5a");
       updateScrollbar(data.totalLines, data.startLine, data.visLines);
+      latestState = { totalLines: data.totalLines, startLine: data.startLine, visLines: data.visLines };
       modeEl.textContent = data.mode;
       echoEl.textContent = data.echo;
     }
@@ -265,6 +266,112 @@ function toEmacsKbd(e) {
 
   return mods + key;
 }
+
+  let latestState = { totalLines: 1, startLine: 1, visLines: 20 };
+
+// Inside ws.onmessage, right after updateScrollbar(...), save latestState:
+// latestState = { totalLines: data.totalLines, startLine: data.startLine, visLines: data.visLines };
+
+function getOffsetAtPoint(x, y) {
+  let rangeNode, rangeOffset;
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    rangeNode = pos.offsetNode;
+    rangeOffset = pos.offset;
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(x, y);
+    if (!range) return null;
+    rangeNode = range.startContainer;
+    rangeOffset = range.startOffset;
+  } else {
+    return null;
+  }
+
+  if (!screenEl.contains(rangeNode)) return null;
+
+  let total = 0;
+  const walker = document.createTreeWalker(screenEl, NodeFilter.SHOW_TEXT, null);
+  let node;
+  while ((node = walker.nextNode())) {
+    if (node === rangeNode) {
+      return total + rangeOffset;
+    }
+    total += node.textContent.length;
+  }
+  return total;
+}
+
+let dragStartOffset = null;
+let lastDragOffset = null;
+
+screenEl.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  screenEl.focus();
+  const offset = getOffsetAtPoint(e.clientX, e.clientY);
+  if (offset !== null) {
+    dragStartOffset = offset;
+    lastDragOffset = offset;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(`MOUSE_CLICK ${offset}`);
+    }
+  }
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (dragStartOffset === null) return;
+  const offset = getOffsetAtPoint(e.clientX, e.clientY);
+  if (offset !== null && offset !== lastDragOffset && offset !== dragStartOffset) {
+    lastDragOffset = offset;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(`MOUSE_DRAG ${dragStartOffset} ${offset}`);
+    }
+  }
+});
+
+window.addEventListener("mouseup", () => {
+  dragStartOffset = null;
+  lastDragOffset = null;
+});
+
+// Mouse wheel / trackpad vertical scrolling
+screenEl.addEventListener("wheel", (e) => {
+  if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
+    e.preventDefault();
+    const lines = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 35));
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(`SCROLL ${lines}`);
+    }
+  }
+}, { passive: false });
+
+// Click or drag on the custom vertical scrollbar
+const vTrack = document.getElementById("vscroll-track");
+let draggingScrollbar = false;
+
+function scrollToTrackY(clientY) {
+  const rect = vTrack.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  const targetStart = Math.round(ratio * Math.max(1, latestState.totalLines - latestState.visLines)) + 1;
+  const delta = targetStart - latestState.startLine;
+  if (delta !== 0 && ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(`SCROLL ${delta}`);
+  }
+}
+
+vTrack.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  draggingScrollbar = true;
+  scrollToTrackY(e.clientY);
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (draggingScrollbar) scrollToTrackY(e.clientY);
+});
+
+window.addEventListener("mouseup", () => {
+  draggingScrollbar = false;
+});
 
 window.addEventListener("keydown", (e) => {
   const kbd = toEmacsKbd(e);
