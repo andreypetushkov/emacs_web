@@ -230,6 +230,40 @@
              (frame (window-frame (frame-first-window))))
         (setq emacs-web--viewport-rows vis-rows)
         (set-frame-size frame cols (+ vis-rows 2))))
+                 ((string-prefix-p "MOUSE_CLICK " line)
+          (let* ((offset (string-to-number (cadr (split-string line " " t))))
+                 (main-win (frame-first-window)))
+            (with-selected-window main-win
+              (deactivate-mark)
+              (goto-char (min (point-max) (+ (window-start main-win) offset))))))
+         ((string-prefix-p "MOUSE_DRAG " line)
+          (let* ((parts (split-string line " " t))
+                 (off1 (string-to-number (nth 1 parts)))
+                 (off2 (string-to-number (nth 2 parts)))
+                 (main-win (frame-first-window))
+                 (base (window-start main-win)))
+            (with-selected-window main-win
+              (set-mark (min (point-max) (+ base off1)))
+              (goto-char (min (point-max) (+ base off2)))
+              (activate-mark))))
+         ((string-prefix-p "SCROLL " line)
+          (let* ((delta (string-to-number (cadr (split-string line " " t))))
+                 (main-win (frame-first-window))
+                 (height (max 1 (or emacs-web--viewport-rows (window-body-height main-win)))))
+            (with-selected-window main-win
+              (save-excursion
+                (goto-char (window-start main-win))
+                (forward-line delta)
+                (set-window-start main-win (line-beginning-position) t))
+              ;; Keep point inside the newly scrolled viewport
+              (let ((new-start (window-start main-win))
+                    (new-end (save-excursion
+                               (goto-char (window-start main-win))
+                               (forward-line (1- height))
+                               (line-end-position))))
+                (cond
+                 ((< (point) new-start) (goto-char new-start))
+                 ((> (point) new-end) (goto-char new-end)))))))
          ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
           (setq quit-flag nil)
