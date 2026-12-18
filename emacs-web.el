@@ -537,9 +537,14 @@
                           (call-interactively binding)
                           (when (bound-and-true-p isearch-mode)
                             (dolist (w (window-list nil 'nomini))
-                              (when (and (not (eq w target-win))
+                              (when (and (> (length (window-list nil 'nomini)) 1)
                                          (<= (window-height w) 3))
-                                (delete-window w))))
+                                (delete-window w)))
+                          (let ((surviving (if (window-live-p target-win)
+                                               target-win
+                                             (frame-first-window))))
+                            (select-window surviving)
+                            (set-window-point surviving (point))))
                           (run-hooks 'window-configuration-change-hook)
                           (undo-boundary)
                           (when deactivate-mark
