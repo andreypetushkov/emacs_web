@@ -434,6 +434,7 @@
             (select-window target-win)
             (with-current-buffer (window-buffer target-win)
               (goto-char (window-point target-win))
+              (set-window-point target-win (point))
               (when (use-region-p)
                 (delete-region (region-beginning) (region-end)))
               (insert text)
@@ -526,6 +527,13 @@
                         (setq emacs-web--prefix-arg nil
                               prefix-arg nil)
                         (goto-char (window-point target-win))
+                        (set-window-point target-win (point))
+                        (when (and (bound-and-true-p isearch-mode)
+                                   (not (string-prefix-p "isearch-" (symbol-name binding))))
+                          (isearch-done))
+                        (call-interactively binding)
+
+                            
                         (when (and (bound-and-true-p isearch-mode)
                                    (not (string-prefix-p "isearch-" (symbol-name binding))))
                           (isearch-done))
