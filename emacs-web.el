@@ -126,40 +126,47 @@
   (when (and emacs-web--client (process-live-p emacs-web--client))
     (condition-case err
         (let* ((main-win (frame-first-window))
-               (buf (window-buffer main-win))
-               (start (window-start main-win))
-               (end (min (or (window-end main-win t)
-                             (with-current-buffer buf (point-max)))
-                         (with-current-buffer buf (point-max))))
-               (pt (window-point main-win))
-               (runs (with-current-buffer buf
-                       (emacs-web--extract-runs start end)))
-               (cursor-offset (max 0 (- pt start)))
-               (reg (with-current-buffer buf
-                      (when (use-region-p)
-                        (vector (max 0 (- (region-beginning) start))
-                                (max 0 (- (region-end) start))))))
-               (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
-                         (if (string-empty-p bg) "#5a5a5a" bg)))
-               (mb-win (active-minibuffer-window))
-               (echo (cond
-                      (mb-win
-                       (with-current-buffer (window-buffer mb-win)
-                         (buffer-substring-no-properties (point-min) (point-max))))
-                      (emacs-web--pending-keys
-                       (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
-                      (t (or (current-message) ""))))
-               (mode (format-mode-line mode-line-format nil main-win buf))
-               (payload (json-encode
-                         `((type . "render")
-                           (runs . ,runs)
-                           (cursor . ,cursor-offset)
-                           (region . ,reg)
-                           (regionBg . ,reg-bg)
-                           (echo . ,echo)
-                           (mbActive . ,(if mb-win t :json-false))
-                           (mode . ,mode)))))
-          (process-send-string emacs-web--client (concat payload "\n")))
+               (buf (window-buffer main-win)))
+          ;; Force Emacs to update window-start and window-end for current point
+          (redisplay t)
+          (let* ((start (window-start main-win))
+                 (end (window-end main-win t))
+                 (pt (window-point main-win)))
+            ;; Fallback if headless frame still didn't scroll point into view
+            (when (or (< pt start) (>= pt end))
+              (with-selected-window main-win
+                (recenter))
+              (setq start (window-start main-win))
+              (setq end (window-end main-win t)))
+            (setq end (min end (with-current-buffer buf (point-max))))
+            (let* ((runs (with-current-buffer buf
+                           (emacs-web--extract-runs start end)))
+                   (cursor-offset (max 0 (- pt start)))
+                   (reg (with-current-buffer buf
+                          (when (use-region-p)
+                            (vector (max 0 (- (region-beginning) start))
+                                    (max 0 (- (region-end) start))))))
+                   (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
+                             (if (equal bg "") "#5a5a5a" bg)))
+                   (mb-win (active-minibuffer-window))
+                   (echo (cond
+                          (mb-win
+                           (with-current-buffer (window-buffer mb-win)
+                             (buffer-substring-no-properties (point-min) (point-max))))
+                          (emacs-web--pending-keys
+                           (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
+                          (t (or (current-message) ""))))
+                   (mode (format-mode-line mode-line-format nil main-win buf))
+                   (payload (json-encode
+                             `((type . "render")
+                               (runs . ,runs)
+                               (cursor . ,cursor-offset)
+                               (region . ,reg)
+                               (regionBg . ,reg-bg)
+                               (echo . ,echo)
+                               (mbActive . ,(if mb-win t :json-false))
+                               (mode . ,mode)))))
+              (process-send-string emacs-web--client (concat payload "\n")))))
       (error
        (message "emacs-web--send-state error: %s" err)))))
 
