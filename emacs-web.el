@@ -11,6 +11,7 @@
 (defvar emacs-web--viewport-rows nil)
 (defvar emacs-web--dirty-timer nil)
 (defvar emacs-web--face-cache (make-hash-table :test 'equal))
+(defvar emacs-web--prefix-arg nil)
 
 ;;; Face & Color Resolution
 
@@ -445,46 +446,48 @@
                  (interprogram-cut-function nil))
             (unless (equal text (car kill-ring))
               (kill-new text))))
-         ((or (string= line "C-g") (string= line "C-G"))
-          (setq emacs-web--pending-keys nil
-                prefix-arg nil
-                quit-flag nil)
-          (setq quit-flag nil)
-          (message "Quit")
-          (run-at-time 0 nil #'emacs-web--send-state)
-          (if-let ((mb (active-minibuffer-window)))
-              (with-selected-window mb
-                (abort-recursive-edit))
-            (let ((win (if (window-minibuffer-p (selected-window))
-                           (frame-first-window)
-                         (selected-window))))
-              (with-current-buffer (window-buffer win)
-                (if (bound-and-true-p isearch-mode)
-                    (isearch-abort)
-                  (deactivate-mark))))))
-       ((string= line "C-u")
-          (setq emacs-web--pending-keys nil)
-          (setq prefix-arg
-                (cond
-                 ((null prefix-arg) '(4))
-                 ((consp prefix-arg) (list (* 4 (car prefix-arg))))
-                 ((eq prefix-arg '-) '(-4))
-                 (t '(4)))))
-       ((and prefix-arg (null emacs-web--pending-keys)
-               (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
-          (if (string= line "-")
-              (setq prefix-arg (cond ((eq prefix-arg '-) nil)
-                                     ((numberp prefix-arg) (- prefix-arg))
-                                     ((consp prefix-arg) (list (- (car prefix-arg))))
-                                     (t '-)))
-            (let ((d (string-to-number line)))
-              (setq prefix-arg
-                    (cond
-                     ((numberp prefix-arg)
-                      (if (< prefix-arg 0) (- (* (- prefix-arg) 10) d) (+ (* prefix-arg 10) d)))
-                     ((eq prefix-arg '-) (- d))
-                     (t d))))))          
-         (t
+
+          ((or (string= line "C-g") (string= line "C-G"))
+       (setq emacs-web--pending-keys nil
+             emacs-web--prefix-arg nil
+             prefix-arg nil
+             quit-flag nil)
+       (message "Quit")
+       (run-at-time 0 nil #'emacs-web--send-state)
+       (if-let ((mb (active-minibuffer-window)))
+           (with-selected-window mb
+             (abort-recursive-edit))
+         (with-selected-window (if (window-minibuffer-p (selected-window))
+                                   (frame-first-window)
+                                 (selected-window))
+           (deactivate-mark))))
+      ((string= line "C-u")
+       (setq emacs-web--pending-keys nil)
+       (setq emacs-web--prefix-arg
+             (cond
+              ((null emacs-web--prefix-arg) '(4))
+              ((consp emacs-web--prefix-arg) (list (* 4 (car emacs-web--prefix-arg))))
+              ((eq emacs-web--prefix-arg '-) '(-4))
+              (t '(4)))))
+      ((and emacs-web--prefix-arg (null emacs-web--pending-keys)
+            (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
+       (if (string= line "-")
+           (setq emacs-web--prefix-arg
+                 (cond ((eq emacs-web--prefix-arg '-) nil)
+                       ((numberp emacs-web--prefix-arg) (- emacs-web--prefix-arg))
+                       ((consp emacs-web--prefix-arg) (list (- (car emacs-web--prefix-arg))))
+                       (t '-)))
+         (let ((d (string-to-number line)))
+           (setq emacs-web--prefix-arg
+                 (cond
+                  ((numberp emacs-web--prefix-arg)
+                   (if (< emacs-web--prefix-arg 0)
+                       (- (* (- emacs-web--prefix-arg) 10) d)
+                     (+ (* emacs-web--prefix-arg 10) d)))
+                  ((eq emacs-web--prefix-arg '-) (- d))
+                  (t d))))))
+          
+          (t
           (condition-case err
               (let ((target-win (or (active-minibuffer-window)
                                     (if (window-minibuffer-p (selected-window))
@@ -498,17 +501,19 @@
                     (cond
                      ((keymapp binding)
                       (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-                     ((commandp binding)
-                      (setq emacs-web--pending-keys nil)
-                      (let* ((ev (aref seq (1- (length seq))))
-                             (last-command-event ev)
-                             (last-input-event ev)
-                             (this-command binding)
-                             (real-this-command binding)
-                             (current-prefix-arg prefix-arg))
-                        (setq prefix-arg nil)
-                        (goto-char (window-point target-win))
-                        (call-interactively binding)
+                      ((commandp binding)
+                       (setq emacs-web--pending-keys nil)
+                       (let* ((ev (aref seq (1- (length seq))))
+                              (last-command-event ev)
+                              (last-input-event ev)
+                              (this-command binding)
+                              (real-this-command binding)
+                              (current-prefix-arg emacs-web--prefix-arg))
+                         (setq emacs-web--prefix-arg nil
+                               prefix-arg nil)
+                         (goto-char (window-point target-win))
+                         (call-interactively binding)
+                     ;; ... rest of command cleanup unchanged ...
                         ;; Drain any replayed events (e.g., from universal-argument-other-key)
                         (while unread-command-events
                           (let* ((next-ev (pop unread-command-events))
