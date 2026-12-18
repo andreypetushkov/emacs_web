@@ -184,21 +184,25 @@
                                 (max 0 (- (region-end) start))))))
                (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
                          (if (equal bg "") "#5a5a5a" bg)))
-               (mb-win (active-minibuffer-window))
-               (echo (cond
-                      (mb-win
-                       (with-current-buffer (window-buffer mb-win)
-                         (buffer-substring-no-properties (point-min) (point-max))))
-                      (emacs-web--pending-keys
-                       (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
-                      (t (or (current-message) ""))))
-               (mode (format-mode-line mode-line-format nil main-win buf))
                (total-lines (with-current-buffer buf
                               (max 1 (line-number-at-pos (point-max) t))))
                (start-line (with-current-buffer buf
                              (line-number-at-pos start t)))
                (vis-lines (with-current-buffer buf
                             (max 1 (- (line-number-at-pos end t) start-line))))
+               (mb-win (active-minibuffer-window))
+               (mb-cursor (if mb-win
+                              (with-current-buffer (window-buffer mb-win)
+                                (max 0 (- (window-point mb-win) (point-min))))
+                            -1))
+               (echo (cond
+                      (mb-win
+                       (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
+                      (emacs-web--pending-keys
+                       (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
+                      (t (or (current-message) ""))))
+               (completions (if mb-win (emacs-web--completions-text) nil))
+               (mode (format-mode-line mode-line-format nil main-win buf))
                (payload (json-encode
                          `((type . "render")
                            (runs . ,runs)
@@ -210,6 +214,8 @@
                            (visLines . ,vis-lines)
                            (echo . ,echo)
                            (mbActive . ,(if mb-win t :json-false))
+                           (mbCursor . ,mb-cursor)
+                           (completions . ,completions)
                            (mode . ,mode)))))
           (process-send-string emacs-web--client (concat payload "\n")))
       (error
@@ -349,6 +355,38 @@
           (forward-line (- target-row))
           (set-window-start win (line-beginning-position) t)))
     (funcall orig-fn arg redisplay)))
+
+(defun emacs-web--buffer-text-with-overlays (buf)
+  "Return BUF text from `point-min' to `point-max', including overlay after-strings."
+  (with-current-buffer buf
+    (let* ((start (point-min))
+           (end (point-max))
+           (base (buffer-substring-no-properties start end))
+           (ovs (sort (overlays-in start end)
+                      (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+           (out "")
+           (pos start))
+      (dolist (ov ovs)
+        (let ((ov-start (max start (overlay-start ov)))
+              (after (overlay-get ov 'after-string))
+              (disp (overlay-get ov 'display)))
+          (when (>= ov-start pos)
+            (setq out (concat out (buffer-substring-no-properties pos ov-start)))
+            (setq pos ov-start))
+          (when (stringp disp)
+            (setq out (concat out disp)))
+          (when (stringp after)
+            (setq out (concat out after)))))
+      (concat out (buffer-substring-no-properties pos end)))))
+
+(defun emacs-web--completions-text ()
+  "Return text of visible *Completions* window if open, or nil."
+  (when-let ((comp-win (get-buffer-window "*Completions*" t)))
+    (with-current-buffer (window-buffer comp-win)
+      (buffer-substring-no-properties
+       (point-min)
+       (min (point-max) (+ (point-min) 4000))))))
+
 
 (advice-add 'recenter :around #'emacs-web--recenter-advice)
 
