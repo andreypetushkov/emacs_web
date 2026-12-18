@@ -164,7 +164,8 @@ function getViewportGrid() {
   const availH = screenEl.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
 
   const cols = Math.max(20, Math.floor(availW / charWidth));
-  const rows = Math.max(5, Math.floor(availH / lineHeight) + 2);
+  const visRows = Math.max(4, Math.floor(availH / lineHeight));
+  const rows = visRows; // clientHeight already subtracts horizontal scrollbar height
   return { cols, rows };
 }
 
