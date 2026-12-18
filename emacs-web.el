@@ -134,13 +134,21 @@
         (max 1 (round (* emacs-web--viewport-rows (/ (float win-body) total-body))))
       win-body)))
 
+(defvar-local emacs-web--term-scrolled nil
+  "Non-nil when user manually scrolled up into `term-mode' scrollback.")
+
 (defun emacs-web--compute-visible-range (win)
-  "Compute exact (START . END) buffer positions for WIN using WIN's own point/start."
+  "Compute exact (START . END) buffer positions for WIN."
   (with-current-buffer (window-buffer win)
     (save-excursion
       (let* ((height (emacs-web--win-rows win))
              (pt (window-point win))
-             (start (window-start win)))
+             (is-term (and (derived-mode-p 'term-mode)
+                           (bound-and-true-p term-home-marker)
+                           (marker-position term-home-marker)))
+             (start (if (and is-term (not emacs-web--term-scrolled))
+                        (marker-position term-home-marker)
+                      (window-start win))))
         (goto-char start)
         (setq start (line-beginning-position))
         (when (< pt start)
@@ -167,6 +175,7 @@
             (forward-line 1)
             (setq end (point)))
           (cons start (max end (point))))))))
+
 
 (defun emacs-web--recenter-advice (orig-fn &optional arg redisplay)
   "Position `window-start' accurately for `recenter' / `recenter-top-bottom' in web mode."
@@ -355,6 +364,19 @@
     (setq emacs-web--dirty-timer
           (run-at-time 0.016 nil #'emacs-web--schedule-render))))
 
+(defun emacs-web--sync-term-sizes ()
+  "Keep `term-mode' dimensions and PTY window size synced with `emacs-web--win-rows'."
+  (dolist (win (emacs-web--visible-windows))
+    (with-current-buffer (window-buffer win)
+      (when (derived-mode-p 'term-mode)
+        (let ((h (emacs-web--win-rows win))
+              (w (max 10 (window-body-width win)))
+              (proc (get-buffer-process (current-buffer))))
+          (setq term-height h
+                term-width w)
+          (when (and proc (process-live-p proc))
+            (set-process-window-size proc h w)))))))
+ 
 ;;; Input Handling & Server Lifecycle
 
 (defun emacs-web--handle-input (proc string)
@@ -366,14 +388,15 @@
         (cond
          ((string= line "SYNC")
           (emacs-web--send-state))
-         ((string-prefix-p "RESIZE " line)
-          (let* ((parts (split-string line " " t))
-                 (cols (max 10 (string-to-number (nth 1 parts))))
-                 (vis-rows (max 4 (string-to-number (nth 2 parts))))
-                 (frame (window-frame (frame-first-window))))
+	 ((string-prefix-p "RESIZE " line)
+	  (let* ((parts (split-string line " " t))
+		 (cols (max 10 (string-to-number (nth 1 parts))))
+		 (vis-rows (max 4 (string-to-number (nth 2 parts))))
+		 (frame (window-frame (frame-first-window))))
             (setq emacs-web--viewport-rows vis-rows)
             (set-frame-size frame cols (+ vis-rows 2))
-            (run-hooks 'window-configuration-change-hook)))
+            (run-hooks 'window-configuration-change-hook)
+            (emacs-web--sync-term-sizes)))
          ((string-prefix-p "MOUSE_CLICK " line)
           (let* ((parts (split-string line " " t))
                  (win-id (string-to-number (nth 1 parts)))
@@ -414,7 +437,9 @@
                   (goto-char (point-min))
                   (forward-line (1- target-line))
                   (set-window-start win (line-beginning-position) t))
-                (let ((new-start (window-start win))
+		(when (derived-mode-p 'term-mode)
+		  (setq emacs-web--term-scrolled (< target-line max-start-line)))
+		(let ((new-start (window-start win))
                       (new-end (save-excursion
                                  (goto-char (window-start win))
                                  (forward-line (1- height))
@@ -531,9 +556,14 @@
                         (with-current-buffer (window-buffer target-win)
                           (goto-char saved-pt)
                           (set-window-point target-win saved-pt)
+                          (when (and (fboundp 'set--this-command-keys)
+                                     (cl-every #'characterp seq))
+                            (set--this-command-keys (concat seq)))
                           (when (and (bound-and-true-p isearch-mode)
                                      (not (string-prefix-p "isearch-" (symbol-name binding))))
                             (isearch-done))
+			  (when (derived-mode-p 'term-mode)
+			    (setq emacs-web--term-scrolled nil))
                           (call-interactively binding)
 			  (when (bound-and-true-p isearch-mode)
                             (dolist (w (window-list nil 'nomini))
@@ -541,6 +571,7 @@
 					 (<= (window-height w) 3))
 				(delete-window w))))
                           (run-hooks 'window-configuration-change-hook)
+			  (emacs-web--sync-term-sizes)
                           (when (memq binding '(isearch-forward isearch-backward
 								isearch-forward-regexp isearch-backward-regexp))
                             (goto-char saved-pt)
@@ -592,6 +623,9 @@
                        (emacs-web--send-state)))))
   (add-hook 'post-command-hook #'emacs-web--send-state)
   (add-hook 'after-change-functions #'emacs-web--on-buffer-change)
+  (with-eval-after-load 'term
+    (advice-add 'term-emulate-terminal :after
+                (lambda (&rest _) (emacs-web--on-buffer-change nil nil nil))))  
   (message "emacs-web listening on 127.0.0.1:%d" (or port 9999)))
 
 (provide 'emacs-web)
