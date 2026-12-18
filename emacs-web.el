@@ -514,34 +514,22 @@
                     (cond
                      ((keymapp binding)
                       (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-                      ((commandp binding)
-                       (setq emacs-web--pending-keys nil)
-                       (let* ((ev (aref seq (1- (length seq))))
-                              (last-command-event ev)
-                              (last-input-event ev)
-                              (this-command binding)
-                              (real-this-command binding)
-                              (current-prefix-arg emacs-web--prefix-arg))
-                         (setq emacs-web--prefix-arg nil
-                               prefix-arg nil)
-                         (goto-char (window-point target-win))
-                         (call-interactively binding)
-                     ;; ... rest of command cleanup unchanged ...
-                        ;; Drain any replayed events (e.g., from universal-argument-other-key)
-                        (while unread-command-events
-                          (let* ((next-ev (pop unread-command-events))
-                                 (next-seq (vector next-ev))
-                                 (next-cmd (key-binding next-seq t)))
-                            (when (commandp next-cmd)
-                              (let ((last-command-event next-ev)
-                                    (last-input-event next-ev)
-                                    (this-command next-cmd)
-                                    (real-this-command next-cmd)
-                                    (current-prefix-arg prefix-arg))
-                                (setq prefix-arg nil)
-                                (call-interactively next-cmd)
-                                (setq last-command this-command
-                                      real-last-command real-this-command)))))
+
+                     ((commandp binding)
+                      (setq emacs-web--pending-keys nil)
+                      (let* ((ev (aref seq (1- (length seq))))
+                             (last-command-event ev)
+                             (last-input-event ev)
+                             (this-command binding)
+                             (real-this-command binding)
+                             (current-prefix-arg emacs-web--prefix-arg))
+                        (setq emacs-web--prefix-arg nil
+                              prefix-arg nil)
+                        (goto-char (window-point target-win))
+                        (when (and (bound-and-true-p isearch-mode)
+                                   (not (get binding 'isearch-command)))
+                          (isearch-done))
+                        (call-interactively binding)
                         (when (bound-and-true-p isearch-mode)
                           (dolist (w (window-list nil 'nomini))
                             (when (and (not (eq w target-win))
@@ -556,7 +544,8 @@
                             (set-window-point cur-win (point))))
                         (setq last-command this-command
                               real-last-command real-this-command)))
-                     (t
+                      
+                      (t
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
             (error
