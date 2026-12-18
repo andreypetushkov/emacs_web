@@ -462,6 +462,28 @@
                 (if (bound-and-true-p isearch-mode)
                     (isearch-abort)
                   (deactivate-mark))))))
+       ((string= line "C-u")
+          (setq emacs-web--pending-keys nil)
+          (setq prefix-arg
+                (cond
+                 ((null prefix-arg) '(4))
+                 ((consp prefix-arg) (list (* 4 (car prefix-arg))))
+                 ((eq prefix-arg '-) '(-4))
+                 (t '(4)))))
+       ((and prefix-arg (null emacs-web--pending-keys)
+               (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
+          (if (string= line "-")
+              (setq prefix-arg (cond ((eq prefix-arg '-) nil)
+                                     ((numberp prefix-arg) (- prefix-arg))
+                                     ((consp prefix-arg) (list (- (car prefix-arg))))
+                                     (t '-)))
+            (let ((d (string-to-number line)))
+              (setq prefix-arg
+                    (cond
+                     ((numberp prefix-arg)
+                      (if (< prefix-arg 0) (- (* (- prefix-arg) 10) d) (+ (* prefix-arg 10) d)))
+                     ((eq prefix-arg '-) (- d))
+                     (t d))))))          
          (t
           (condition-case err
               (let ((target-win (or (active-minibuffer-window)
