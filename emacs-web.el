@@ -1,4 +1,5 @@
-;;; emacs-web.el --- Headless UI bridge with faces -*- lexical-binding: t; -*-
+;;; emacs-web.el --- Headless UI bridge for Emacs over TCP/JSON -*- lexical-binding: t; -*-
+
 (require 'json)
 (require 'color)
 (require 'cl-lib)
@@ -8,12 +9,10 @@
 (defvar emacs-web--server nil)
 (defvar emacs-web--pending-keys nil)
 (defvar emacs-web--viewport-rows nil)
-
-
-;;(defconst emacs-web--display-attrs
-;;  '((type graphic) (class color) (min-colors 16777216) (background dark)))
-
+(defvar emacs-web--dirty-timer nil)
 (defvar emacs-web--face-cache (make-hash-table :test 'equal))
+
+;;; Face & Color Resolution
 
 (defun emacs-web--color-to-hex (color)
   "Convert Emacs COLOR name or hex string to #rrggbb using pure Elisp."
@@ -123,6 +122,8 @@
         (setq pos next)))
     (vconcat (nreverse runs))))
 
+;;; Viewport, Scrolling & Recenter
+
 (defun emacs-web--win-rows (win)
   "Return usable text rows for WIN, scaling browser viewport rows proportionally."
   (let* ((frame (window-frame win))
@@ -166,14 +167,75 @@
             (setq end (point)))
           (cons start (max end (point))))))))
 
-(defun emacs-web--serialize-window (win idx active-win reg-bg fh)
+(defun emacs-web--recenter-advice (orig-fn &optional arg redisplay)
+  "Position `window-start' accurately for `recenter' / `recenter-top-bottom' in web mode."
+  (if (and emacs-web--client (process-live-p emacs-web--client))
+      (let* ((win (selected-window))
+             (height (emacs-web--win-rows win))
+             (target-row
+              (cond
+               ((null arg) (/ height 2))
+               ((numberp arg) (if (< arg 0) (+ height arg) arg))
+               ((consp arg) (/ height 2))
+               (t (/ height 2))))
+             (target-row (max 0 (min (1- height) target-row))))
+        (save-excursion
+          (forward-line (- target-row))
+          (set-window-start win (line-beginning-position) t)))
+    (funcall orig-fn arg redisplay)))
+
+(advice-add 'recenter :around #'emacs-web--recenter-advice)
+
+;;; Minibuffer, Overlays & Window Serialization
+
+(defun emacs-web--buffer-text-with-overlays (buf)
+  "Return BUF text from `point-min' to `point-max', including overlay after-strings."
+  (with-current-buffer buf
+    (let* ((start (point-min))
+           (end (point-max))
+           (ovs (sort (overlays-in start end)
+                      (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+           (out "")
+           (pos start))
+      (dolist (ov ovs)
+        (let ((ov-start (max start (overlay-start ov)))
+              (after (overlay-get ov 'after-string))
+              (disp (overlay-get ov 'display)))
+          (when (>= ov-start pos)
+            (setq out (concat out (buffer-substring-no-properties pos ov-start)))
+            (setq pos ov-start))
+          (when (stringp disp)
+            (setq out (concat out disp)))
+          (when (stringp after)
+            (setq out (concat out after)))))
+      (concat out (buffer-substring-no-properties pos end)))))
+
+(defun emacs-web--completions-text ()
+  "Return text of visible *Completions* window if open, or nil."
+  (when-let ((comp-win (get-buffer-window "*Completions*" t)))
+    (with-current-buffer (window-buffer comp-win)
+      (buffer-substring-no-properties
+       (point-min)
+       (min (point-max) (+ (point-min) 4000))))))
+
+(defun emacs-web--visible-windows ()
+  "Return ordered list of visible user editor windows."
+  (cl-remove-if
+   (lambda (w)
+     (let ((name (buffer-name (window-buffer w))))
+       (or (string-prefix-p " " name)
+           (and (active-minibuffer-window)
+                (equal name "*Completions*")))))
+   (window-list nil 'nomini)))
+
+(defun emacs-web--serialize-window (win idx active-win reg-bg min-top fh)
   "Serialize a single Emacs window WIN at index IDX into an alist."
   (let* ((buf (window-buffer win))
          (edges (window-edges win))
          (frame (window-frame win))
          (fw (max 1 (frame-width frame)))
          (left (/ (float (nth 0 edges)) fw))
-         (top (/ (float (nth 1 edges)) fh))
+         (top (/ (float (- (nth 1 edges) min-top)) fh))
          (width (/ (float (- (nth 2 edges) (nth 0 edges))) fw))
          (height (/ (float (- (nth 3 edges) (nth 1 edges))) fh))
          (range (emacs-web--compute-visible-range win))
@@ -210,14 +272,6 @@
       (visLines . ,vis-lines)
       (mode . ,mode))))
 
-(defun emacs-web--visible-windows ()
-  "Return ordered list of visible editor windows (excluding minibuffer and *Completions*)."
-  (cl-remove-if
-   (lambda (w)
-     (and (active-minibuffer-window)
-          (equal (buffer-name (window-buffer w)) "*Completions*")))
-   (window-list nil 'nomini)))
-
 (defun emacs-web--send-state ()
   "Serialize all visible windows and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
@@ -225,16 +279,22 @@
       (cancel-timer emacs-web--dirty-timer)
       (setq emacs-web--dirty-timer nil))
     (condition-case err
-        (let* ((wins (emacs-web--visible-windows))
+        (let* ((saved-msg (current-message))
+               (wins (emacs-web--visible-windows))
                (active-win (if (window-minibuffer-p (selected-window))
                                (minibuffer-selected-window)
                              (selected-window)))
                (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
                          (if (equal bg "") "#5a5a5a" bg)))
-               (fh (max 1 (apply #'max (mapcar (lambda (w) (nth 3 (window-edges w))) wins))))
+               (min-top (if wins
+                            (apply #'min (mapcar (lambda (w) (nth 1 (window-edges w))) wins))
+                          0))
+               (fh (if wins
+                       (max 1 (- (apply #'max (mapcar (lambda (w) (nth 3 (window-edges w))) wins)) min-top))
+                     1))
                (win-payloads (let ((i 0) res)
                                (dolist (w wins)
-                                 (push (emacs-web--serialize-window w i active-win reg-bg fh) res)
+                                 (push (emacs-web--serialize-window w i active-win reg-bg min-top fh) res)
                                  (setq i (1+ i)))
                                (vconcat (nreverse res))))
                (mb-win (active-minibuffer-window))
@@ -247,7 +307,9 @@
                        (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
                       (emacs-web--pending-keys
                        (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
-                      (t (or (current-message) ""))))
+                      ((bound-and-true-p isearch-mode)
+                       (or saved-msg (concat (isearch-message-prefix) isearch-string)))
+                      (t (or saved-msg ""))))
                (completions (if mb-win (emacs-web--completions-text) nil))
                (payload (json-encode
                          `((type . "render")
@@ -256,31 +318,66 @@
                            (mbActive . ,(if mb-win t :json-false))
                            (mbCursor . ,mb-cursor)
                            (completions . ,completions)))))
-          (process-send-string emacs-web--client (concat payload "\n")))
+          (process-send-string emacs-web--client (concat payload "
+")))
       (error
        (message "emacs-web--send-state error: %s" err)))))
 
+;;; Clipboard & Async Buffer Updates
+
+(defun emacs-web--copy-to-browser (text)
+  "Send copied/killed TEXT from Emacs `kill-ring' to the browser clipboard."
+  (when (and (stringp text)
+             emacs-web--client
+             (process-live-p emacs-web--client))
+    (let ((payload (json-encode `((type . "copy") (text . ,text)))))
+      (process-send-string emacs-web--client (concat payload "
+")))))
+
+(defun emacs-web--schedule-render ()
+  "Send UI state at most once per 16ms (~60fps) for async buffer updates."
+  (setq emacs-web--dirty-timer nil)
+  (emacs-web--send-state))
+
+(defun emacs-web--on-buffer-change (_beg _end _len)
+  "Schedule a debounced render when a visible buffer (e.g., comint) changes."
+  (when (and emacs-web--client
+             (process-live-p emacs-web--client)
+             (not emacs-web--dirty-timer)
+             (get-buffer-window (current-buffer) t))
+    (setq emacs-web--dirty-timer
+          (run-at-time 0.016 nil #'emacs-web--schedule-render))))
+
+;;; Input Handling & Server Lifecycle
 
 (defun emacs-web--handle-input (proc string)
-  "Receive Emacs kbd strings separated by newlines and execute them."
+  "Receive Emacs kbd strings and control commands separated by newlines."
   (setq emacs-web--client proc)
   (unwind-protect
-      (dolist (line (split-string string "\n" t))
+      (dolist (line (split-string string "
+" t))
         (cond
          ((string= line "SYNC")
           (emacs-web--send-state))
          ((string-prefix-p "RESIZE " line)
           (let* ((parts (split-string line " " t))
-             (cols (max 10 (string-to-number (nth 1 parts))))
-             (vis-rows (max 4 (string-to-number (nth 2 parts))))
-             (frame (window-frame (frame-first-window))))
-        (setq emacs-web--viewport-rows vis-rows)
-        (set-frame-size frame cols (+ vis-rows 2))))
+                 (cols (max 10 (string-to-number (nth 1 parts))))
+                 (vis-rows (max 4 (string-to-number (nth 2 parts))))
+                 (frame (window-frame (frame-first-window))))
+            (setq emacs-web--viewport-rows vis-rows)
+            (set-frame-size frame cols (+ vis-rows 2))
+            (run-hooks 'window-configuration-change-hook)))
          ((string-prefix-p "MOUSE_CLICK " line)
-          (let ((new-pt (min (point-max) (+ (window-start win) offset))))
-            (goto-char new-pt)
-            (set-window-point win new-pt))
-            )
+          (let* ((parts (split-string line " " t))
+                 (win-id (string-to-number (nth 1 parts)))
+                 (offset (string-to-number (nth 2 parts)))
+                 (win (or (nth win-id (emacs-web--visible-windows)) (frame-first-window))))
+            (select-window win)
+            (with-current-buffer (window-buffer win)
+              (deactivate-mark)
+              (let ((new-pt (min (point-max) (+ (window-start win) offset))))
+                (goto-char new-pt)
+                (set-window-point win new-pt)))))
          ((string-prefix-p "MOUSE_DRAG " line)
           (let* ((parts (split-string line " " t))
                  (win-id (string-to-number (nth 1 parts)))
@@ -289,42 +386,62 @@
                  (win (or (nth win-id (emacs-web--visible-windows)) (frame-first-window)))
                  (base (window-start win)))
             (select-window win)
-            (with-selected-window win
+            (with-current-buffer (window-buffer win)
               (set-mark (min (point-max) (+ base off1)))
-              (goto-char (min (point-max) (+ base off2)))
+              (let ((new-pt (min (point-max) (+ base off2))))
+                (goto-char new-pt)
+                (set-window-point win new-pt))
               (activate-mark))))
          ((string-prefix-p "SCROLL " line)
-            (cond
-             ((< (window-point win) new-start) (set-window-point win new-start))
-             ((> (window-point win) new-end) (set-window-point win new-end)))
-            (when (eq win (selected-window))
-              (goto-char (window-point win)))
-          )
-          ((string-prefix-p "PASTE " line)
-           (let* ((b64 (substring line 6))
-                  (text (decode-coding-string (base64-decode-string b64) 'utf-8))
-                  (target-win (or (active-minibuffer-window)
-                                  (if (window-minibuffer-p (selected-window))
-                                      (frame-first-window)
-                                    (selected-window)))))
-             (select-window target-win)
-             (with-current-buffer (window-buffer target-win)
-               (goto-char (window-point target-win))
-               (when (use-region-p)
-                 (delete-region (region-beginning) (region-end)))
-               (insert text)
-               (undo-boundary)
-               (let ((interprogram-cut-function nil))
-                 (kill-new text))
-               (unless (window-minibuffer-p target-win)
-                 (set-window-point target-win (point))))))
-          ((string-prefix-p "SET_CLIP " line)
-           (let* ((b64 (substring line 9))
-                  (text (decode-coding-string (base64-decode-string b64) 'utf-8))
-                  (interprogram-cut-function nil))
-             (unless (equal text (car kill-ring))
-               (kill-new text))))
-          ((or (string= line "C-g") (string= line "C-G"))
+          (let* ((parts (split-string line " " t))
+                 (win-id (string-to-number (nth 1 parts)))
+                 (delta (string-to-number (nth 2 parts)))
+                 (win (or (nth win-id (emacs-web--visible-windows)) (frame-first-window)))
+                 (height (emacs-web--win-rows win)))
+            (with-current-buffer (window-buffer win)
+              (let* ((total-lines (max 1 (line-number-at-pos (point-max) t)))
+                     (cur-start-line (line-number-at-pos (window-start win) t))
+                     (max-start-line (max 1 (1+ (- total-lines height))))
+                     (target-line (min max-start-line (max 1 (+ cur-start-line delta)))))
+                (save-excursion
+                  (goto-char (point-min))
+                  (forward-line (1- target-line))
+                  (set-window-start win (line-beginning-position) t))
+                (let ((new-start (window-start win))
+                      (new-end (save-excursion
+                                 (goto-char (window-start win))
+                                 (forward-line (1- height))
+                                 (line-end-position))))
+                  (cond
+                   ((< (window-point win) new-start) (set-window-point win new-start))
+                   ((> (window-point win) new-end) (set-window-point win new-end)))
+                  (when (eq win (selected-window))
+                    (goto-char (window-point win))))))))
+         ((string-prefix-p "PASTE " line)
+          (let* ((b64 (substring line 6))
+                 (text (decode-coding-string (base64-decode-string b64) 'utf-8))
+                 (target-win (or (active-minibuffer-window)
+                                 (if (window-minibuffer-p (selected-window))
+                                     (frame-first-window)
+                                   (selected-window)))))
+            (select-window target-win)
+            (with-current-buffer (window-buffer target-win)
+              (goto-char (window-point target-win))
+              (when (use-region-p)
+                (delete-region (region-beginning) (region-end)))
+              (insert text)
+              (undo-boundary)
+              (let ((interprogram-cut-function nil))
+                (kill-new text))
+              (unless (window-minibuffer-p target-win)
+                (set-window-point target-win (point))))))
+         ((string-prefix-p "SET_CLIP " line)
+          (let* ((b64 (substring line 9))
+                 (text (decode-coding-string (base64-decode-string b64) 'utf-8))
+                 (interprogram-cut-function nil))
+            (unless (equal text (car kill-ring))
+              (kill-new text))))
+         ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
           (setq quit-flag nil)
           (message "Quit")
@@ -332,10 +449,13 @@
           (if-let ((mb (active-minibuffer-window)))
               (with-selected-window mb
                 (abort-recursive-edit))
-            (with-selected-window (if (window-minibuffer-p (selected-window))
-                                      (frame-first-window)
-                                    (selected-window))
-              (deactivate-mark))))
+            (let ((win (if (window-minibuffer-p (selected-window))
+                           (frame-first-window)
+                         (selected-window))))
+              (with-current-buffer (window-buffer win)
+                (if (bound-and-true-p isearch-mode)
+                    (isearch-abort)
+                  (deactivate-mark))))))
          (t
           (condition-case err
               (let ((target-win (or (active-minibuffer-window)
@@ -367,49 +487,24 @@
                           (unless (window-minibuffer-p cur-win)
                             (set-window-point cur-win (point))))
                         (setq last-command this-command
-                              real-last-command real-this-command)))                      
-                      (t
+                              real-last-command real-this-command)))
+                     (t
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
             (error
              (setq emacs-web--pending-keys nil)
-             (message "Web key error (%s): %s" line err))))
-          ))
+             (message "Web key error (%s): %s" line err))))))
     (emacs-web--send-state)))
-
-(defun emacs-web--copy-to-browser (text)
-  "Send copied/killed TEXT from Emacs `kill-ring' to the browser clipboard."
-  (when (and (stringp text)
-             emacs-web--client
-             (process-live-p emacs-web--client))
-    (let ((payload (json-encode `((type . "copy") (text . ,text)))))
-      (process-send-string emacs-web--client (concat payload "\n")))))
-
-(defvar emacs-web--dirty-timer nil)
-
-(defun emacs-web--schedule-render ()
-  "Send UI state at most once per 16ms (~60fps) for async buffer updates."
-  (setq emacs-web--dirty-timer nil)
-  (emacs-web--send-state))
-
-(defun emacs-web--on-buffer-change (_beg _end _len)
-  "Schedule a debounced render when a visible buffer (e.g., comint) changes."
-  (when (and emacs-web--client
-             (process-live-p emacs-web--client)
-             (not emacs-web--dirty-timer)
-             (get-buffer-window (current-buffer) t))
-    (setq emacs-web--dirty-timer
-          (run-at-time 0.016 nil #'emacs-web--schedule-render))))
 
 (defun emacs-web-start (&optional port)
   "Start the Emacs web bridge TCP server on PORT (default 9999)."
   (interactive)
-  (setq minibuffer-message-timeout 0.05)
+  (setq minibuffer-message-timeout 0.05
+        line-move-visual nil
+        interprogram-cut-function #'emacs-web--copy-to-browser)
   (setq-default truncate-lines t)
-  (setq line-move-visual nil)
   (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
   (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
-  (setq interprogram-cut-function #'emacs-web--copy-to-browser)
   (unless custom-enabled-themes
     (load-theme 'modus-vivendi t))
   (clrhash emacs-web--face-cache)
@@ -430,55 +525,5 @@
   (add-hook 'after-change-functions #'emacs-web--on-buffer-change)
   (message "emacs-web listening on 127.0.0.1:%d" (or port 9999)))
 
-(defun emacs-web--recenter-advice (orig-fn &optional arg redisplay)
-  "Position `window-start' accurately for `recenter' / `recenter-top-bottom' in web mode."
-  (if (and emacs-web--client (process-live-p emacs-web--client))
-      (let* ((win (selected-window))
-             (height (max 1 (or emacs-web--viewport-rows (window-body-height win))))
-             (target-row
-              (cond
-               ((null arg) (/ height 2))
-               ((numberp arg) (if (< arg 0) (+ height arg) arg))
-               ((consp arg) (/ height 2))
-               (t (/ height 2))))
-             (target-row (max 0 (min (1- height) target-row))))
-        (save-excursion
-          (forward-line (- target-row))
-          (set-window-start win (line-beginning-position) t)))
-    (funcall orig-fn arg redisplay)))
-
-(defun emacs-web--buffer-text-with-overlays (buf)
-  "Return BUF text from `point-min' to `point-max', including overlay after-strings."
-  (with-current-buffer buf
-    (let* ((start (point-min))
-           (end (point-max))
-           (base (buffer-substring-no-properties start end))
-           (ovs (sort (overlays-in start end)
-                      (lambda (a b) (< (overlay-start a) (overlay-start b)))))
-           (out "")
-           (pos start))
-      (dolist (ov ovs)
-        (let ((ov-start (max start (overlay-start ov)))
-              (after (overlay-get ov 'after-string))
-              (disp (overlay-get ov 'display)))
-          (when (>= ov-start pos)
-            (setq out (concat out (buffer-substring-no-properties pos ov-start)))
-            (setq pos ov-start))
-          (when (stringp disp)
-            (setq out (concat out disp)))
-          (when (stringp after)
-            (setq out (concat out after)))))
-      (concat out (buffer-substring-no-properties pos end)))))
-
-(defun emacs-web--completions-text ()
-  "Return text of visible *Completions* window if open, or nil."
-  (when-let ((comp-win (get-buffer-window "*Completions*" t)))
-    (with-current-buffer (window-buffer comp-win)
-      (buffer-substring-no-properties
-       (point-min)
-       (min (point-max) (+ (point-min) 4000))))))
-
-
-(advice-add 'recenter :around #'emacs-web--recenter-advice)
-
 (provide 'emacs-web)
+;;; emacs-web.el ends here
