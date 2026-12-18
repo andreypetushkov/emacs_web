@@ -123,22 +123,28 @@
         (setq pos next)))
     (vconcat (nreverse runs))))
 
+(defun emacs-web--win-rows (win)
+  "Return usable text rows for WIN, scaling browser viewport rows proportionally."
+  (let* ((frame (window-frame win))
+         (total-body (max 1 (- (frame-height frame) 2)))
+         (win-body (max 1 (1- (window-height win)))))
+    (if emacs-web--viewport-rows
+        (max 1 (round (* emacs-web--viewport-rows (/ (float win-body) total-body))))
+      win-body)))
+
 (defun emacs-web--compute-visible-range (win)
-  "Compute exact (START . END) buffer positions for WIN (1 buffer line = 1 browser row)."
+  "Compute exact (START . END) buffer positions for WIN."
   (with-selected-window win
-    (let* ((height (max 1 (or emacs-web--viewport-rows (window-body-height win))))
+    (let* ((height (emacs-web--win-rows win))
            (pt (point))
            (start (window-start win)))
-      ;; Ensure start is at beginning of a line
       (save-excursion
         (goto-char start)
         (setq start (line-beginning-position)))
-      ;; If point moved above window-start, scroll up to point's line
       (when (< pt start)
         (save-excursion
           (goto-char pt)
           (setq start (line-beginning-position))))
-      ;; Count buffer lines from start to pt; if >= height, advance start
       (let ((vis-lines 0))
         (save-excursion
           (goto-char start)
@@ -154,7 +160,6 @@
             (forward-line (- (1- height)))
             (setq start (line-beginning-position)))))
       (set-window-start win start t)
-      ;; Advance `height` lines from `start` to find `end`
       (let ((end start)
             (rows-left height))
         (save-excursion
@@ -165,31 +170,74 @@
             (setq end (point))))
         (cons start (max end (point)))))))
 
+(defun emacs-web--serialize-window (win idx active-win reg-bg)
+  "Serialize a single Emacs window WIN at index IDX into an alist."
+  (let* ((buf (window-buffer win))
+         (edges (window-edges win))
+         (frame (window-frame win))
+         (fw (max 1 (frame-width frame)))
+         (fh (max 1 (- (frame-height frame) 1))) ;; exclude minibuffer row
+         (left (/ (float (nth 0 edges)) fw))
+         (top (/ (float (nth 1 edges)) fh))
+         (width (/ (float (- (nth 2 edges) (nth 0 edges))) fw))
+         (height (/ (float (- (nth 3 edges) (nth 1 edges))) fh))
+         (range (emacs-web--compute-visible-range win))
+         (start (car range))
+         (end (cdr range))
+         (pt (window-point win))
+         (runs (with-current-buffer buf
+                 (emacs-web--extract-runs start end)))
+         (cursor-offset (max 0 (- pt start)))
+         (is-active (eq win active-win))
+         (reg (with-current-buffer buf
+                (when (and is-active (use-region-p))
+                  (vector (max 0 (- (region-beginning) start))
+                          (max 0 (- (region-end) start))))))
+         (total-lines (with-current-buffer buf
+                        (max 1 (line-number-at-pos (point-max) t))))
+         (start-line (with-current-buffer buf
+                       (line-number-at-pos start t)))
+         (vis-lines (with-current-buffer buf
+                      (max 1 (- (line-number-at-pos end t) start-line))))
+         (mode (format-mode-line mode-line-format (if is-active 'mode-line 'mode-line-inactive) win buf)))
+    `((id . ,idx)
+      (active . ,(if is-active t :json-false))
+      (left . ,left)
+      (top . ,top)
+      (width . ,width)
+      (height . ,height)
+      (runs . ,runs)
+      (cursor . ,cursor-offset)
+      (region . ,reg)
+      (regionBg . ,reg-bg)
+      (totalLines . ,total-lines)
+      (startLine . ,start-line)
+      (visLines . ,vis-lines)
+      (mode . ,mode))))
+
+(defun emacs-web--visible-windows ()
+  "Return ordered list of visible editor windows (excluding minibuffer and *Completions*)."
+  (cl-remove-if
+   (lambda (w)
+     (and (active-minibuffer-window)
+          (equal (buffer-name (window-buffer w)) "*Completions*")))
+   (window-list nil 'nomini)))
+
 (defun emacs-web--send-state ()
-  "Serialize main window styled runs, region, and minibuffer/echo area as JSON."
+  "Serialize all visible windows and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
     (condition-case err
-        (let* ((main-win (frame-first-window))
-               (buf (window-buffer main-win))
-               (range (emacs-web--compute-visible-range main-win))
-               (start (car range))
-               (end (cdr range))
-               (pt (window-point main-win))
-               (runs (with-current-buffer buf
-                       (emacs-web--extract-runs start end)))
-               (cursor-offset (max 0 (- pt start)))
-               (reg (with-current-buffer buf
-                      (when (use-region-p)
-                        (vector (max 0 (- (region-beginning) start))
-                                (max 0 (- (region-end) start))))))
+        (let* ((wins (emacs-web--visible-windows))
+               (active-win (if (window-minibuffer-p (selected-window))
+                               (minibuffer-selected-window)
+                             (selected-window)))
                (reg-bg (let ((bg (aref (emacs-web--face-style 'region) 1)))
                          (if (equal bg "") "#5a5a5a" bg)))
-               (total-lines (with-current-buffer buf
-                              (max 1 (line-number-at-pos (point-max) t))))
-               (start-line (with-current-buffer buf
-                             (line-number-at-pos start t)))
-               (vis-lines (with-current-buffer buf
-                            (max 1 (- (line-number-at-pos end t) start-line))))
+               (win-payloads (let ((i 0) res)
+                               (dolist (w wins)
+                                 (push (emacs-web--serialize-window w i active-win reg-bg) res)
+                                 (setq i (1+ i)))
+                               (vconcat (nreverse res))))
                (mb-win (active-minibuffer-window))
                (mb-cursor (if mb-win
                               (with-current-buffer (window-buffer mb-win)
@@ -202,24 +250,17 @@
                        (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
                       (t (or (current-message) ""))))
                (completions (if mb-win (emacs-web--completions-text) nil))
-               (mode (format-mode-line mode-line-format nil main-win buf))
                (payload (json-encode
                          `((type . "render")
-                           (runs . ,runs)
-                           (cursor . ,cursor-offset)
-                           (region . ,reg)
-                           (regionBg . ,reg-bg)
-                           (totalLines . ,total-lines)
-                           (startLine . ,start-line)
-                           (visLines . ,vis-lines)
+                           (windows . ,win-payloads)
                            (echo . ,echo)
                            (mbActive . ,(if mb-win t :json-false))
                            (mbCursor . ,mb-cursor)
-                           (completions . ,completions)
-                           (mode . ,mode)))))
+                           (completions . ,completions)))))
           (process-send-string emacs-web--client (concat payload "\n")))
       (error
        (message "emacs-web--send-state error: %s" err)))))
+
 
 (defun emacs-web--handle-input (proc string)
   "Receive Emacs kbd strings separated by newlines and execute them."
@@ -236,45 +277,51 @@
              (frame (window-frame (frame-first-window))))
         (setq emacs-web--viewport-rows vis-rows)
         (set-frame-size frame cols (+ vis-rows 2))))
-                 ((string-prefix-p "MOUSE_CLICK " line)
-          (let* ((offset (string-to-number (cadr (split-string line " " t))))
-                 (main-win (frame-first-window)))
-            (with-selected-window main-win
+         ((string-prefix-p "MOUSE_CLICK " line)
+          (let* ((parts (split-string line " " t))
+                 (win-id (string-to-number (nth 1 parts)))
+                 (offset (string-to-number (nth 2 parts)))
+                 (win (or (nth win-id (emacs-web--visible-windows)) (frame-first-window))))
+            (select-window win)
+            (with-selected-window win
               (deactivate-mark)
-              (goto-char (min (point-max) (+ (window-start main-win) offset))))))
+              (goto-char (min (point-max) (+ (window-start win) offset))))))
          ((string-prefix-p "MOUSE_DRAG " line)
           (let* ((parts (split-string line " " t))
-                 (off1 (string-to-number (nth 1 parts)))
-                 (off2 (string-to-number (nth 2 parts)))
-                 (main-win (frame-first-window))
-                 (base (window-start main-win)))
-            (with-selected-window main-win
+                 (win-id (string-to-number (nth 1 parts)))
+                 (off1 (string-to-number (nth 2 parts)))
+                 (off2 (string-to-number (nth 3 parts)))
+                 (win (or (nth win-id (emacs-web--visible-windows)) (frame-first-window)))
+                 (base (window-start win)))
+            (select-window win)
+            (with-selected-window win
               (set-mark (min (point-max) (+ base off1)))
               (goto-char (min (point-max) (+ base off2)))
               (activate-mark))))
          ((string-prefix-p "SCROLL " line)
-       (let* ((delta (string-to-number (cadr (split-string line " " t))))
-              (main-win (frame-first-window))
-              (height (max 1 (or emacs-web--viewport-rows (window-body-height main-win)))))
-         (with-selected-window main-win
-           (let* ((total-lines (max 1 (line-number-at-pos (point-max) t)))
-                  (cur-start-line (line-number-at-pos (window-start main-win) t))
-                  (max-start-line (max 1 (1+ (- total-lines height))))
-                  (target-line (min max-start-line (max 1 (+ cur-start-line delta)))))
-             (save-excursion
-               (goto-char (point-min))
-               (forward-line (1- target-line))
-               (set-window-start main-win (line-beginning-position) t))
-             ;; Keep point inside the newly scrolled viewport
-             (let ((new-start (window-start main-win))
-                   (new-end (save-excursion
-                              (goto-char (window-start main-win))
-                              (forward-line (1- height))
-                              (line-end-position))))
-               (cond
-                ((< (point) new-start) (goto-char new-start))
-                ((> (point) new-end) (goto-char new-end))))))))
-         ((or (string= line "C-g") (string= line "C-G"))
+          (let* ((parts (split-string line " " t))
+                 (win-id (string-to-number (nth 1 parts)))
+                 (delta (string-to-number (nth 2 parts)))
+                 (win (or (nth win-id (emacs-web--visible-windows)) (frame-first-window)))
+                 (height (emacs-web--win-rows win)))
+            (with-selected-window win
+              (let* ((total-lines (max 1 (line-number-at-pos (point-max) t)))
+                     (cur-start-line (line-number-at-pos (window-start win) t))
+                     (max-start-line (max 1 (1+ (- total-lines height))))
+                     (target-line (min max-start-line (max 1 (+ cur-start-line delta)))))
+                (save-excursion
+                  (goto-char (point-min))
+                  (forward-line (1- target-line))
+                  (set-window-start win (line-beginning-position) t))
+                (let ((new-start (window-start win))
+                      (new-end (save-excursion
+                                 (goto-char (window-start win))
+                                 (forward-line (1- height))
+                                 (line-end-position))))
+                  (cond
+                   ((< (point) new-start) (goto-char new-start))
+                   ((> (point) new-end) (goto-char new-end)))))))) 
+          ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
           (setq quit-flag nil)
           (message "Quit")
@@ -320,9 +367,10 @@
 (defun emacs-web-start (&optional port)
   "Start the Emacs web bridge TCP server on PORT (default 9999)."
   (interactive)
-  ;; Load a dark theme suited for daemon mode so faces have rich hex colors
+  (setq minibuffer-message-timeout 0.05)
   (unless custom-enabled-themes
     (load-theme 'modus-vivendi t))
+  (clrhash emacs-web--face-cache)
   (when emacs-web--server (delete-process emacs-web--server))
   (setq emacs-web--server
         (make-network-process
