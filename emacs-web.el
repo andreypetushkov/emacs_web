@@ -535,25 +535,17 @@
                                      (not (string-prefix-p "isearch-" (symbol-name binding))))
                             (isearch-done))
                           (call-interactively binding)
-                          (when (bound-and-true-p isearch-mode)
+			  (when (bound-and-true-p isearch-mode)
                             (dolist (w (window-list nil 'nomini))
                               (when (and (> (length (window-list nil 'nomini)) 1)
-                                         (<= (window-height w) 3))
-                                (delete-window w)))
-
-                            (when (and (window-live-p target-win)
-                                       (not (window-minibuffer-p target-win)))
-                              (set-window-point target-win (point)))
-                            (let ((cur-win (selected-window)))
-                              (unless (window-minibuffer-p cur-win)
-				(set-window-point cur-win (point))))
-
-                            (let ((surviving (if (window-live-p target-win)
-						 target-win
-                                               (frame-first-window))))
-                              (select-window surviving)
-                              (set-window-point surviving (point))))
+					 (<= (window-height w) 3))
+				(delete-window w))))
                           (run-hooks 'window-configuration-change-hook)
+                          (when (memq binding '(isearch-forward isearch-backward
+								isearch-forward-regexp isearch-backward-regexp))
+                            (goto-char saved-pt)
+                            (set-window-point target-win saved-pt)
+                            (setq isearch-opoint saved-pt))
                           (undo-boundary)
                           (when deactivate-mark
                             (deactivate-mark))
