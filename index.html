@@ -172,10 +172,10 @@ function getViewportGrid() {
   probe.innerHTML = linesHtml;
   screen.appendChild(probe);
 
-  const maxBottom = screen.getBoundingClientRect().top + screen.clientHeight - parseFloat(sStyle.paddingBottom);
+  const maxBottom = screen.getBoundingClientRect().top + screen.clientHeight - parseFloat(sStyle.paddingBottom) - 4;
   let visRows = 0;
   for (const child of probe.children) {
-    if (child.getBoundingClientRect().bottom <= maxBottom + 0.5) visRows++;
+    if (child.getBoundingClientRect().bottom <= maxBottom) visRows++;
     else break;
   }
 
