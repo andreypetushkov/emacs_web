@@ -528,11 +528,6 @@
                               prefix-arg nil)
                         (goto-char (window-point target-win))
                         (set-window-point target-win (point))
-                        (when (and (bound-and-true-p isearch-mode)
-                                   (not (string-prefix-p "isearch-" (symbol-name binding))))
-                          (isearch-done))
-                        (call-interactively binding)
-
                             
                         (when (and (bound-and-true-p isearch-mode)
                                    (not (string-prefix-p "isearch-" (symbol-name binding))))
