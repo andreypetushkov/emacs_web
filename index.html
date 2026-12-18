@@ -465,12 +465,6 @@ function scrollToTrackY(clientY) {
   }
 }
 
-vTrack.addEventListener("mousedown", (e) => {
-  e.preventDefault();
-  draggingScrollbar = true;
-  scrollToTrackY(e.clientY);
-});
-
 window.addEventListener("keydown", (e) => {
   const kbd = toEmacsKbd(e);
   if (!kbd) return;
