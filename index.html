@@ -10,7 +10,7 @@
     display: flex; flex-direction: column; height: 100vh; overflow: hidden;
   }
   #screen {
-    flex: 1; padding: 12px; white-space: pre-wrap; word-break: break-all;
+    flex: 1; padding: 12px; white-space: pre; word-break: break-all;
     overflow: hidden; outline: none; line-height: 1.4;
   }
   .cursor { background: #f5e0dc; color: #1e1e2e; }
@@ -31,7 +31,11 @@ let ws;
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { echoEl.textContent = "Connected"; screenEl.focus(); };
+  ws.onopen = () => {
+    echoEl.textContent = "Connected";
+    screenEl.focus();
+    sendResize();
+  };
   ws.onclose = () => {
     echoEl.textContent = "Disconnected. Reconnecting...";
     setTimeout(connect, 1000);
@@ -105,6 +109,41 @@ function renderRuns(runs, cursor, region, regionBg) {
   }
   screenEl.innerHTML = html;
 }
+
+function getViewportGrid() {
+  const probe = document.createElement("span");
+  probe.textContent = "MMMMMMMMMM";
+  probe.style.visibility = "hidden";
+  probe.style.position = "absolute";
+  screenEl.appendChild(probe);
+
+  const rect = probe.getBoundingClientRect();
+  const charWidth = rect.width / 10;
+  const lineHeight = parseFloat(getComputedStyle(screenEl).lineHeight) || rect.height;
+  screenEl.removeChild(probe);
+
+  const style = getComputedStyle(screenEl);
+  const availW = screenEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const availH = screenEl.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+
+  const cols = Math.max(20, Math.floor(availW / charWidth));
+  // Add +1 row for mode-line/minibuffer height accounted in Emacs frame rows
+  const rows = Math.max(5, Math.floor(availH / lineHeight) + 2);
+  return { cols, rows };
+}
+
+function sendResize() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  const { cols, rows } = getViewportGrid();
+  ws.send(`RESIZE ${cols} ${rows}`);
+}
+
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(sendResize, 120);
+});
+
 
 const SPECIAL_KEYS = {
   Enter: "RET", Tab: "TAB", Backspace: "DEL", Escape: "ESC",
