@@ -33,6 +33,17 @@
     background: #585b70; border-radius: 4px; transition: top 0.05s, height 0.05s;
   }
   #vscroll-thumb:hover { background: #7f849c; }
+  #completions {
+    display: none; background: #1e1e2e; color: #cdd6f4;
+    border-top: 1px solid #45475a; padding: 6px 10px;
+    white-space: pre-wrap; max-height: 35vh; overflow-y: auto;
+    font-size: 13px; line-height: 1.35;
+  }
+  #echo {
+    background: #181825; color: #a6e3a1; padding: 4px 10px;
+    min-height: 1.4em; max-height: 40vh; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-all; line-height: 1.4;
+  }
 </style>
 </head>
 <body>
@@ -41,6 +52,7 @@
   <div id="vscroll-track"><div id="vscroll-thumb"></div></div>
 </div>
 <div id="modeline"></div>
+<div id="completions"></div>
 <div id="echo"></div>
 
 <script>
@@ -67,7 +79,7 @@ function connect() {
       updateScrollbar(data.totalLines, data.startLine, data.visLines);
       latestState = { totalLines: data.totalLines, startLine: data.startLine, visLines: data.visLines };
       modeEl.textContent = data.mode;
-      echoEl.textContent = data.echo;
+      renderMinibuffer(data.echo || "", data.mbActive, data.mbCursor, data.completions);
     }
   };
 }
@@ -319,6 +331,27 @@ screenEl.addEventListener("mousedown", (e) => {
     }
   }
 });
+
+const compEl = document.getElementById("completions");
+
+function renderMinibuffer(echoText, mbActive, mbCursor, completionsText) {
+  if (completionsText) {
+    compEl.style.display = "block";
+    compEl.textContent = completionsText;
+  } else {
+    compEl.style.display = "none";
+    compEl.textContent = "";
+  }
+
+  if (mbActive && mbCursor >= 0) {
+    const before = escapeHtml(echoText.slice(0, mbCursor));
+    const at = escapeHtml(echoText[mbCursor] || " ");
+    const after = escapeHtml(echoText.slice(mbCursor + 1));
+    echoEl.innerHTML = `${before}<span class="cursor">${at}</span>${after}`;
+  } else {
+    echoEl.textContent = echoText || "";
+  }
+}
 
 window.addEventListener("mousemove", (e) => {
   if (dragStartOffset === null) return;
