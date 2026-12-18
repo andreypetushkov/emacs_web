@@ -221,6 +221,9 @@
 (defun emacs-web--send-state ()
   "Serialize all visible windows and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
+    (when emacs-web--dirty-timer
+      (cancel-timer emacs-web--dirty-timer)
+      (setq emacs-web--dirty-timer nil))
     (condition-case err
         (let* ((wins (emacs-web--visible-windows))
                (active-win (if (window-minibuffer-p (selected-window))
@@ -356,6 +359,7 @@
                              (real-this-command binding))
                         (goto-char (window-point target-win))
                         (call-interactively binding)
+                        (run-hooks 'window-configuration-change-hook)
                         (undo-boundary)
                         (when deactivate-mark
                           (deactivate-mark))
@@ -380,6 +384,22 @@
              (process-live-p emacs-web--client))
     (let ((payload (json-encode `((type . "copy") (text . ,text)))))
       (process-send-string emacs-web--client (concat payload "\n")))))
+
+(defvar emacs-web--dirty-timer nil)
+
+(defun emacs-web--schedule-render ()
+  "Send UI state at most once per 16ms (~60fps) for async buffer updates."
+  (setq emacs-web--dirty-timer nil)
+  (emacs-web--send-state))
+
+(defun emacs-web--on-buffer-change (_beg _end _len)
+  "Schedule a debounced render when a visible buffer (e.g., comint) changes."
+  (when (and emacs-web--client
+             (process-live-p emacs-web--client)
+             (not emacs-web--dirty-timer)
+             (get-buffer-window (current-buffer) t))
+    (setq emacs-web--dirty-timer
+          (run-at-time 0.016 nil #'emacs-web--schedule-render))))
 
 (defun emacs-web-start (&optional port)
   "Start the Emacs web bridge TCP server on PORT (default 9999)."
@@ -407,6 +427,7 @@
                        (setq emacs-web--client proc)
                        (emacs-web--send-state)))))
   (add-hook 'post-command-hook #'emacs-web--send-state)
+  (add-hook 'after-change-functions #'emacs-web--on-buffer-change)
   (message "emacs-web listening on 127.0.0.1:%d" (or port 9999)))
 
 (defun emacs-web--recenter-advice (orig-fn &optional arg redisplay)
