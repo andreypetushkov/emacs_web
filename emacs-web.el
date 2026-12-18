@@ -247,23 +247,27 @@
               (goto-char (min (point-max) (+ base off2)))
               (activate-mark))))
          ((string-prefix-p "SCROLL " line)
-          (let* ((delta (string-to-number (cadr (split-string line " " t))))
-                 (main-win (frame-first-window))
-                 (height (max 1 (or emacs-web--viewport-rows (window-body-height main-win)))))
-            (with-selected-window main-win
-              (save-excursion
-                (goto-char (window-start main-win))
-                (forward-line delta)
-                (set-window-start main-win (line-beginning-position) t))
-              ;; Keep point inside the newly scrolled viewport
-              (let ((new-start (window-start main-win))
-                    (new-end (save-excursion
-                               (goto-char (window-start main-win))
-                               (forward-line (1- height))
-                               (line-end-position))))
-                (cond
-                 ((< (point) new-start) (goto-char new-start))
-                 ((> (point) new-end) (goto-char new-end)))))))
+       (let* ((delta (string-to-number (cadr (split-string line " " t))))
+              (main-win (frame-first-window))
+              (height (max 1 (or emacs-web--viewport-rows (window-body-height main-win)))))
+         (with-selected-window main-win
+           (let* ((total-lines (max 1 (line-number-at-pos (point-max) t)))
+                  (cur-start-line (line-number-at-pos (window-start main-win) t))
+                  (max-start-line (max 1 (1+ (- total-lines height))))
+                  (target-line (min max-start-line (max 1 (+ cur-start-line delta)))))
+             (save-excursion
+               (goto-char (point-min))
+               (forward-line (1- target-line))
+               (set-window-start main-win (line-beginning-position) t))
+             ;; Keep point inside the newly scrolled viewport
+             (let ((new-start (window-start main-win))
+                   (new-end (save-excursion
+                              (goto-char (window-start main-win))
+                              (forward-line (1- height))
+                              (line-end-position))))
+               (cond
+                ((< (point) new-start) (goto-char new-start))
+                ((> (point) new-end) (goto-char new-end))))))))
          ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
           (setq quit-flag nil)
@@ -325,5 +329,24 @@
                        (emacs-web--send-state)))))
   (add-hook 'post-command-hook #'emacs-web--send-state)
   (message "emacs-web listening on 127.0.0.1:%d" (or port 9999)))
+
+(defun emacs-web--recenter-advice (orig-fn &optional arg redisplay)
+  "Position `window-start' accurately for `recenter' / `recenter-top-bottom' in web mode."
+  (if (and emacs-web--client (process-live-p emacs-web--client))
+      (let* ((win (selected-window))
+             (height (max 1 (or emacs-web--viewport-rows (window-body-height win))))
+             (target-row
+              (cond
+               ((null arg) (/ height 2))
+               ((numberp arg) (if (< arg 0) (+ height arg) arg))
+               ((consp arg) (/ height 2))
+               (t (/ height 2))))
+             (target-row (max 0 (min (1- height) target-row))))
+        (save-excursion
+          (forward-line (- target-row))
+          (set-window-start win (line-beginning-position) t)))
+    (funcall orig-fn arg redisplay)))
+
+(advice-add 'recenter :around #'emacs-web--recenter-advice)
 
 (provide 'emacs-web)
