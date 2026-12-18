@@ -144,7 +144,19 @@ function renderRuns(runs, cursor, region, regionBg) {
   }
   screenEl.innerHTML = html;
   const curEl = screenEl.querySelector(".cursor");
-  if (curEl) curEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+  screenEl.scrollTop = 0;
+  const curEl = screenEl.querySelector(".cursor");
+  if (curEl) {
+    const curLeft = curEl.offsetLeft;
+    const curRight = curLeft + curEl.offsetWidth;
+    const viewLeft = screenEl.scrollLeft;
+    const viewRight = viewLeft + screenEl.clientWidth - 24;
+    if (curRight > viewRight) {
+      screenEl.scrollLeft = curRight - screenEl.clientWidth + 32;
+    } else if (curLeft < viewLeft) {
+      screenEl.scrollLeft = Math.max(0, curLeft - 16);
+    }
+  }
 }
 
 function getViewportGrid() {
@@ -182,6 +194,19 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(sendResize, 120);
 });
+
+// Automatically re-measure rows whenever #screen's inner height changes
+// (such as when a horizontal scrollbar appears or disappears)
+let lastClientH = 0;
+let lastClientW = 0;
+new ResizeObserver(() => {
+  if (screenEl.clientHeight !== lastClientH || screenEl.clientWidth !== lastClientW) {
+    lastClientH = screenEl.clientHeight;
+    lastClientW = screenEl.clientWidth;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(sendResize, 50);
+  }
+}).observe(screenEl);
 
 
 const SPECIAL_KEYS = {
