@@ -8,6 +8,7 @@
     margin: 0; background: #1e1e2e; color: #cdd6f4;
     font-family: "Menlo", "Monaco", monospace; font-size: 14px;
     display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    user-select: none; -webkit-user-select: none;
   }
   #screen {
     flex: 1; padding: 12px 18px 12px 12px; white-space: pre;
@@ -307,6 +308,7 @@ let lastDragOffset = null;
 
 screenEl.addEventListener("mousedown", (e) => {
   if (e.button !== 0) return;
+  e.preventDefault();
   screenEl.focus();
   const offset = getOffsetAtPoint(e.clientX, e.clientY);
   if (offset !== null) {
