@@ -449,31 +449,29 @@
             (unless (equal text (car kill-ring))
               (kill-new text))))
 
-       ((or (string= line "C-g") (string= line "C-G"))
-        (setq emacs-web--pending-keys nil
-              emacs-web--prefix-arg nil
-              prefix-arg nil
-              overriding-terminal-local-map nil
-              quit-flag nil)
-        (message "Quit")
-        (run-at-time 0 nil #'emacs-web--send-state)
-        (cond
-         ((active-minibuffer-window)
-          (with-selected-window (active-minibuffer-window)
-            (abort-recursive-edit)))
-         ((bound-and-true-p isearch-mode)
-          (with-selected-window (if (window-minibuffer-p (selected-window))
-                                    (frame-first-window)
-                                  (selected-window))
-            (when (bound-and-true-p isearch-opoint)
-              (goto-char isearch-opoint)
-              (set-window-point (selected-window) (point)))
-            (isearch-done t t)))
-         (t
-          (with-selected-window (if (window-minibuffer-p (selected-window))
-                                    (frame-first-window)
-                                  (selected-window))
-            (deactivate-mark)))))
+         ((or (string= line "C-g") (string= line "C-G"))
+          (setq emacs-web--pending-keys nil
+                emacs-web--prefix-arg nil
+                prefix-arg nil
+                overriding-terminal-local-map nil
+                quit-flag nil)
+          (message "Quit")
+          (run-at-time 0 nil #'emacs-web--send-state)
+          (if-let ((mb (active-minibuffer-window)))
+              (with-selected-window mb
+                (abort-recursive-edit))
+            (let ((target-win (if (window-minibuffer-p (selected-window))
+                                  (frame-first-window)
+                                (selected-window))))
+              (select-window target-win)
+              (with-current-buffer (window-buffer target-win)
+                (if (bound-and-true-p isearch-mode)
+                    (progn
+                      (when (bound-and-true-p isearch-opoint)
+                        (goto-char isearch-opoint)
+                        (set-window-point target-win (point)))
+                      (isearch-done t t))
+                  (deactivate-mark))))))
           
       ((string= line "C-u")
        (setq emacs-web--pending-keys nil)
