@@ -309,6 +309,8 @@
                        (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
                       (emacs-web--pending-keys
                        (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
+                      (prefix-arg
+                       (format "C-u %s-" prefix-arg))
                       ((bound-and-true-p isearch-mode)
                        (or saved-msg (concat (isearch-message-prefix) isearch-string)))
                       (t (or saved-msg ""))))
@@ -444,7 +446,9 @@
             (unless (equal text (car kill-ring))
               (kill-new text))))
          ((or (string= line "C-g") (string= line "C-G"))
-          (setq emacs-web--pending-keys nil)
+          (setq emacs-web--pending-keys nil
+                prefix-arg nil
+                quit-flag nil)
           (setq quit-flag nil)
           (message "Quit")
           (run-at-time 0 nil #'emacs-web--send-state)
@@ -472,13 +476,15 @@
                     (cond
                      ((keymapp binding)
                       (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-                     ((commandp binding)
+                                          ((commandp binding)
                       (setq emacs-web--pending-keys nil)
                       (let* ((ev (aref seq (1- (length seq))))
                              (last-command-event ev)
                              (last-input-event ev)
                              (this-command binding)
-                             (real-this-command binding))
+                             (real-this-command binding)
+                             (current-prefix-arg prefix-arg))
+                        (setq prefix-arg nil)
                         (goto-char (window-point target-win))
                         (call-interactively binding)
                         (when (bound-and-true-p isearch-mode)
