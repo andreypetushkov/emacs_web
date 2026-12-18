@@ -540,6 +540,14 @@
                               (when (and (> (length (window-list nil 'nomini)) 1)
                                          (<= (window-height w) 3))
                                 (delete-window w)))
+
+                          (when (and (window-live-p target-win)
+                                   (not (window-minibuffer-p target-win)))
+                          (set-window-point target-win (point)))
+                          (let ((cur-win (selected-window)))
+                            (unless (window-minibuffer-p cur-win)
+                              (set-window-point cur-win (point))))
+
                           (let ((surviving (if (window-live-p target-win)
                                                target-win
                                              (frame-first-window))))
