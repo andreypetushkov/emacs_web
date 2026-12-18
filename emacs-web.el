@@ -171,6 +171,12 @@
         (cond
          ((string= line "SYNC")
           (emacs-web--send-state))
+         ((string-prefix-p "RESIZE " line)
+          (let* ((parts (split-string line " " t))
+                 (cols (max 10 (string-to-number (nth 1 parts))))
+                 (rows (max 4 (string-to-number (nth 2 parts))))
+                 (frame (window-frame (frame-first-window))))
+            (set-frame-size frame cols rows)))
          ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil)
           (setq quit-flag nil)
