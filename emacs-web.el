@@ -481,6 +481,11 @@
                              (real-this-command binding))
                         (goto-char (window-point target-win))
                         (call-interactively binding)
+                        (when (bound-and-true-p isearch-mode)
+                          (dolist (w (window-list nil 'nomini))
+                            (when (and (not (eq w target-win))
+                                       (<= (window-height w) 3))
+                              (delete-window w))))
                         (run-hooks 'window-configuration-change-hook)
                         (undo-boundary)
                         (when deactivate-mark
@@ -504,6 +509,7 @@
   (setq minibuffer-message-timeout 0.05
         line-move-visual nil
         isearch-allow-scroll nil
+        isearch-lazy-count nil
         interprogram-cut-function #'emacs-web--copy-to-browser)
   (setq-default truncate-lines t)
   (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
