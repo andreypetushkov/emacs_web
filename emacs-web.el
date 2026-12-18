@@ -307,15 +307,15 @@
                             -1))
 
                (echo (cond
-                   (mb-win
-                    (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
-                   (emacs-web--pending-keys
-                    (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
-                   (emacs-web--prefix-arg
-                    (format "C-u %s-" emacs-web--prefix-arg))
-                   ((bound-and-true-p isearch-mode)
-                    (or saved-msg (concat (isearch-message-prefix) isearch-string)))
-                   (t (or saved-msg ""))))
+                      (mb-win
+                       (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
+                      (emacs-web--pending-keys
+                       (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
+                      (emacs-web--prefix-arg
+                       (format "C-u %s-" emacs-web--prefix-arg))
+                      ((bound-and-true-p isearch-mode)
+                       (or saved-msg (concat (isearch-message-prefix) isearch-string)))
+                      (t (or saved-msg ""))))
                
                (completions (if mb-win (emacs-web--completions-text) nil))
                (payload (json-encode
@@ -473,35 +473,35 @@
                         (set-window-point target-win (point)))
                       (isearch-done t t))
                   (deactivate-mark))))))
-          
-      ((string= line "C-u")
-       (setq emacs-web--pending-keys nil)
-       (setq emacs-web--prefix-arg
-             (cond
-              ((null emacs-web--prefix-arg) '(4))
-              ((consp emacs-web--prefix-arg) (list (* 4 (car emacs-web--prefix-arg))))
-              ((eq emacs-web--prefix-arg '-) '(-4))
-              (t '(4)))))
-      ((and emacs-web--prefix-arg
-            (null emacs-web--pending-keys)
-            (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
-       (if (string= line "-")
-           (setq emacs-web--prefix-arg
-                 (cond ((eq emacs-web--prefix-arg '-) nil)
-                       ((numberp emacs-web--prefix-arg) (- emacs-web--prefix-arg))
-                       ((consp emacs-web--prefix-arg) (list (- (car emacs-web--prefix-arg))))
-                       (t '-)))
-         (let ((d (string-to-number line)))
-           (setq emacs-web--prefix-arg
-                 (cond
-                  ((numberp emacs-web--prefix-arg)
-                   (if (< emacs-web--prefix-arg 0)
-                       (- (* (- emacs-web--prefix-arg) 10) d)
-                     (+ (* emacs-web--prefix-arg 10) d)))
-                  ((eq emacs-web--prefix-arg '-) (- d))
-                  (t d))))))
-          
-          (t
+         
+	 ((string= line "C-u")
+	  (setq emacs-web--pending-keys nil)
+	  (setq emacs-web--prefix-arg
+		(cond
+		 ((null emacs-web--prefix-arg) '(4))
+		 ((consp emacs-web--prefix-arg) (list (* 4 (car emacs-web--prefix-arg))))
+		 ((eq emacs-web--prefix-arg '-) '(-4))
+		 (t '(4)))))
+	 ((and emacs-web--prefix-arg
+               (null emacs-web--pending-keys)
+               (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
+	  (if (string= line "-")
+              (setq emacs-web--prefix-arg
+                    (cond ((eq emacs-web--prefix-arg '-) nil)
+			  ((numberp emacs-web--prefix-arg) (- emacs-web--prefix-arg))
+			  ((consp emacs-web--prefix-arg) (list (- (car emacs-web--prefix-arg))))
+			  (t '-)))
+            (let ((d (string-to-number line)))
+              (setq emacs-web--prefix-arg
+                    (cond
+                     ((numberp emacs-web--prefix-arg)
+                      (if (< emacs-web--prefix-arg 0)
+			  (- (* (- emacs-web--prefix-arg) 10) d)
+			(+ (* emacs-web--prefix-arg 10) d)))
+                     ((eq emacs-web--prefix-arg '-) (- d))
+                     (t d))))))
+         
+         (t
           (condition-case err
               (let ((target-win (or (active-minibuffer-window)
                                     (if (window-minibuffer-p (selected-window))
@@ -541,18 +541,18 @@
                                          (<= (window-height w) 3))
                                 (delete-window w)))
 
-                          (when (and (window-live-p target-win)
-                                   (not (window-minibuffer-p target-win)))
-                          (set-window-point target-win (point)))
-                          (let ((cur-win (selected-window)))
-                            (unless (window-minibuffer-p cur-win)
-                              (set-window-point cur-win (point))))
+                            (when (and (window-live-p target-win)
+                                       (not (window-minibuffer-p target-win)))
+                              (set-window-point target-win (point)))
+                            (let ((cur-win (selected-window)))
+                              (unless (window-minibuffer-p cur-win)
+				(set-window-point cur-win (point))))
 
-                          (let ((surviving (if (window-live-p target-win)
-                                               target-win
-                                             (frame-first-window))))
-                            (select-window surviving)
-                            (set-window-point surviving (point))))
+                            (let ((surviving (if (window-live-p target-win)
+						 target-win
+                                               (frame-first-window))))
+                              (select-window surviving)
+                              (set-window-point surviving (point))))
                           (run-hooks 'window-configuration-change-hook)
                           (undo-boundary)
                           (when deactivate-mark
@@ -562,8 +562,8 @@
                               (set-window-point cur-win (point)))))
                         (setq last-command this-command
                               real-last-command real-this-command)))
-                      
-                      (t
+                     
+                     (t
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
             (error
