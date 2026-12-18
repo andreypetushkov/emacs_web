@@ -224,6 +224,8 @@
    (lambda (w)
      (let ((name (buffer-name (window-buffer w))))
        (or (string-prefix-p " " name)
+           (window-parameter w 'no-other-window)
+           (window-parameter w 'window-side)
            (and (active-minibuffer-window)
                 (equal name "*Completions*")))))
    (window-list nil 'nomini)))
@@ -501,6 +503,7 @@
   (interactive)
   (setq minibuffer-message-timeout 0.05
         line-move-visual nil
+        isearch-allow-scroll nil
         interprogram-cut-function #'emacs-web--copy-to-browser)
   (setq-default truncate-lines t)
   (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
