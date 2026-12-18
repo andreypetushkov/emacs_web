@@ -400,8 +400,24 @@ const SPECIAL_KEYS = {
   Delete: "<delete>", Insert: "<insert>", " ": "SPC"
 };
 
+const CODE_FALLBACKS = {
+  Minus: ["-", "_"],
+  Equal: ["=", "+"],
+  BracketLeft: ["[", "{"],
+  BracketRight: ["]", "}"],
+  Backslash: ["\\", "|"],
+  Semicolon: [";", ":"],
+  Quote: ["'", "\""],
+  Comma: [",", "<"],
+  Period: [".", ">"],
+  Slash: ["/", "?"],
+  Backquote: ["`", "~"]
+};
+
 function toEmacsKbd(e) {
-  if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return null;
+  if (["Shift", "Control", "Alt", "Meta", "CapsLock", "NumLock"].includes(e.key)) {
+    return null;
+  }
 
   let mods = "";
   if (e.ctrlKey) mods += "C-";
@@ -410,18 +426,29 @@ function toEmacsKbd(e) {
 
   let key = SPECIAL_KEYS[e.key];
   if (!key) {
-    // Use physical key code when Option/Cmd alters e.key on macOS
-    if ((e.altKey || e.metaKey || e.ctrlKey) && e.code.startsWith("Key")) {
+    if (e.code && e.code.startsWith("Digit")) {
+      const digit = e.code.slice(5);
+      const shiftedDigits = [")", "!", "@", "#", "$", "%", "^", "&", "*", "("];
+      if (!e.altKey && !e.metaKey && !e.ctrlKey && e.shiftKey) {
+        key = shiftedDigits[parseInt(digit, 10)] || digit;
+      } else {
+        key = digit;
+      }
+    } else if ((e.altKey || e.metaKey || e.ctrlKey) && e.code && e.code.startsWith("Key")) {
       key = e.code.slice(3).toLowerCase();
       if (e.shiftKey && !e.ctrlKey) key = key.toUpperCase();
-    } else if ((e.altKey || e.metaKey) && e.code.startsWith("Digit")) {
-      key = e.code.slice(5);
+    } else if ((!e.key || e.key === "Unidentified" || e.key === "Process") && CODE_FALLBACKS[e.code]) {
+      key = CODE_FALLBACKS[e.code][e.shiftKey ? 1 : 0];
     } else {
       key = e.key;
     }
   }
 
-  // Explicitly preserve Shift on special keys like C-S-<end>
+  // Normalize macOS smart dashes (en-dash / em-dash) back to ASCII hyphen
+  if (key === "\u2013" || key === "\u2014") {
+    key = "-";
+  }
+
   if (e.shiftKey && SPECIAL_KEYS[e.key]) {
     mods += "S-";
   }
