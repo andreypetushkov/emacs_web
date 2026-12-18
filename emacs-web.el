@@ -352,6 +352,8 @@
   (setq minibuffer-message-timeout 0.05)
   (setq-default truncate-lines t)
   (setq line-move-visual nil)
+  (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+  (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
   (unless custom-enabled-themes
     (load-theme 'modus-vivendi t))
   (clrhash emacs-web--face-cache)
