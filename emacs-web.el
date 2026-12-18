@@ -201,12 +201,21 @@
                        (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
                       (t (or (current-message) ""))))
                (mode (format-mode-line mode-line-format nil main-win buf))
+               (total-lines (with-current-buffer buf
+                              (max 1 (line-number-at-pos (point-max) t))))
+               (start-line (with-current-buffer buf
+                             (line-number-at-pos start t)))
+               (vis-lines (with-current-buffer buf
+                            (max 1 (- (line-number-at-pos end t) start-line))))
                (payload (json-encode
                          `((type . "render")
                            (runs . ,runs)
                            (cursor . ,cursor-offset)
                            (region . ,reg)
                            (regionBg . ,reg-bg)
+                           (totalLines . ,total-lines)
+                           (startLine . ,start-line)
+                           (visLines . ,vis-lines)
                            (echo . ,echo)
                            (mbActive . ,(if mb-win t :json-false))
                            (mode . ,mode)))))
