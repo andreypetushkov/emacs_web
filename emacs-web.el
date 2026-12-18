@@ -134,7 +134,7 @@
 
 (defun emacs-web--compute-visible-range (win)
   "Compute exact (START . END) buffer positions for WIN."
-  (with-selected-window win
+  (with-current-buffer (window-buffer win) (save-excursion
     (let* ((height (emacs-web--win-rows win))
            (pt (point))
            (start (window-start win)))
@@ -168,7 +168,7 @@
             (setq rows-left (1- rows-left))
             (forward-line 1)
             (setq end (point))))
-        (cons start (max end (point)))))))
+        (cons start (max end (point))))))))
 
 (defun emacs-web--serialize-window (win idx active-win reg-bg fh)
   "Serialize a single Emacs window WIN at index IDX into an alist."
@@ -339,29 +339,30 @@
                                     (if (window-minibuffer-p (selected-window))
                                         (frame-first-window)
                                       (selected-window)))))
-                (with-selected-window target-win
+                (select-window target-win)
+                (with-current-buffer (window-buffer target-win)
                   (let* ((events (listify-key-sequence (kbd line)))
                          (seq (vconcat (append emacs-web--pending-keys events)))
                          (binding (key-binding seq t)))
                     (cond
                      ((keymapp binding)
                       (setq emacs-web--pending-keys (append emacs-web--pending-keys events)))
-                    ((commandp binding)
-                    (setq emacs-web--pending-keys nil)
-                    (let* ((ev (aref seq (1- (length seq))))
-                           (last-command-event ev)
-                           (last-input-event ev)
-                           (this-command binding)
-                           (real-this-command binding))
-                      (call-interactively binding)
-                      (setq last-command this-command
-                            real-last-command real-this-command)))
+                     ((commandp binding)
+                      (setq emacs-web--pending-keys nil)
+                      (let* ((ev (aref seq (1- (length seq))))
+                             (last-command-event ev)
+                             (last-input-event ev)
+                             (this-command binding)
+                             (real-this-command binding))
+                        (call-interactively binding)
+                        (setq last-command this-command
+                              real-last-command real-this-command)))
                      (t
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
             (error
              (setq emacs-web--pending-keys nil)
-             (message "Web key error (%s): %s" line err))))))
+             (message "Web key error (%s): %s" line err))))
     (emacs-web--send-state)))
 
 (defun emacs-web-start (&optional port)
