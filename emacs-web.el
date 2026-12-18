@@ -350,6 +350,8 @@
   "Start the Emacs web bridge TCP server on PORT (default 9999)."
   (interactive)
   (setq minibuffer-message-timeout 0.05)
+  (setq-default truncate-lines t)
+  (setq line-move-visual nil)
   (unless custom-enabled-themes
     (load-theme 'modus-vivendi t))
   (clrhash emacs-web--face-cache)
