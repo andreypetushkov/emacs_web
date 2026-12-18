@@ -124,10 +124,9 @@
     (vconcat (nreverse runs))))
 
 (defun emacs-web--compute-visible-range (win)
-  "Compute exact (START . END) buffer positions for WIN based on its body height/width."
+  "Compute exact (START . END) buffer positions for WIN (1 buffer line = 1 browser row)."
   (with-selected-window win
     (let* ((height (max 1 (or emacs-web--viewport-rows (window-body-height win))))
-           (width (max 10 (window-body-width win)))
            (pt (point))
            (start (window-start win)))
       ;; Ensure start is at beginning of a line
@@ -139,20 +138,15 @@
         (save-excursion
           (goto-char pt)
           (setq start (line-beginning-position))))
-      ;; Count visual lines from start to pt; if >= height, advance start
+      ;; Count buffer lines from start to pt; if >= height, advance start
       (let ((vis-lines 0))
         (save-excursion
           (goto-char start)
           (while (< (point) pt)
-            (let* ((bol (line-beginning-position))
-                   (eol (line-end-position))
-                   (line-len (max 1 (- eol bol)))
-                   (wrapped (if truncate-lines 1 (max 1 (ceiling (/ (float line-len) width))))))
+            (let ((eol (line-end-position)))
               (if (<= pt eol)
-                  (let ((cursor-col (- pt bol)))
-                    (setq vis-lines (+ vis-lines (if truncate-lines 0 (/ cursor-col width))))
-                    (goto-char pt))
-                (setq vis-lines (+ vis-lines wrapped))
+                  (goto-char pt)
+                (setq vis-lines (1+ vis-lines))
                 (forward-line 1)))))
         (when (>= vis-lines height)
           (save-excursion
@@ -160,20 +154,16 @@
             (forward-line (- (1- height)))
             (setq start (line-beginning-position)))))
       (set-window-start win start t)
-      ;; Now advance `height` visual lines from `start` to find `end`
+      ;; Advance `height` lines from `start` to find `end`
       (let ((end start)
             (rows-left height))
         (save-excursion
           (goto-char start)
           (while (and (> rows-left 0) (not (eobp)))
-            (let* ((bol (line-beginning-position))
-                   (eol (line-end-position))
-                   (line-len (max 1 (- eol bol)))
-                   (wrapped (if truncate-lines 1 (max 1 (ceiling (/ (float line-len) width))))))
-              (setq rows-left (- rows-left wrapped))
-              (forward-line 1)
-              (setq end (point)))))
-        (cons start (max end (min (point-max) (1+ pt))))))))
+            (setq rows-left (1- rows-left))
+            (forward-line 1)
+            (setq end (point))))
+        (cons start (max end (point)))))))
 
 (defun emacs-web--send-state ()
   "Serialize main window styled runs, region, and minibuffer/echo area as JSON."
