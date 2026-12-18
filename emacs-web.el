@@ -527,7 +527,7 @@
                               prefix-arg nil)
                         (goto-char (window-point target-win))
                         (when (and (bound-and-true-p isearch-mode)
-                                   (not (get binding 'isearch-command)))
+                                   (not (string-prefix-p "isearch-" (symbol-name binding)))))
                           (isearch-done))
                         (call-interactively binding)
                         (when (bound-and-true-p isearch-mode)
