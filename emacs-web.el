@@ -525,6 +525,7 @@
                          (setq emacs-web--prefix-arg nil
                                prefix-arg nil)
                          (goto-char (window-point target-win))
+                         (run-hooks 'pre-command-hook)
                          (call-interactively binding)
                      ;; ... rest of command cleanup unchanged ...
                         ;; Drain any replayed events (e.g., from universal-argument-other-key)
