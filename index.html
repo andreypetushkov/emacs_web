@@ -44,28 +44,58 @@
     min-height: 1.4em; max-height: 40vh; overflow-y: auto;
     white-space: pre-wrap; word-break: break-all; line-height: 1.4;
   }
+  #workspace {
+    flex: 1; position: relative; overflow: hidden;
+  }
+  .emacs-pane {
+    position: absolute; display: flex; flex-direction: column;
+    overflow: hidden; box-sizing: border-box;
+    border-right: 1px solid #313244; border-bottom: 1px solid #313244;
+  }
+  .pane-body {
+    flex: 1; display: flex; flex-direction: row; overflow: hidden; position: relative;
+  }
+  .pane-screen {
+    flex: 1; padding: 8px 14px 8px 10px; white-space: pre;
+    overflow-x: auto; overflow-y: hidden; outline: none; line-height: 1.4;
+    user-select: none; -webkit-user-select: none;
+  }
+  .pane-vscroll {
+    width: 8px; background: #181825; border-left: 1px solid #313244;
+    position: relative; flex-shrink: 0;
+  }
+  .pane-vthumb {
+    position: absolute; left: 1px; right: 1px; top: 0; height: 20px;
+    background: #585b70; border-radius: 4px;
+  }
+  .pane-modeline {
+    background: #313244; color: #bac2de; padding: 2px 8px;
+    font-weight: bold; white-space: nowrap; overflow: hidden; flex-shrink: 0;
+  }
+  .emacs-pane.inactive .pane-modeline {
+    background: #181825; color: #6c7086; font-weight: normal;
+  }
+  .cursor { background: #f5e0dc; color: #1e1e2e; }
+  .emacs-pane.inactive .cursor {
+    background: transparent; color: inherit; outline: 1px solid #f5e0dc;
+  }
 </style>
 </head>
 <body>
-<div id="main-area">
-  <div id="screen" tabindex="0">Connecting...</div>
-  <div id="vscroll-track"><div id="vscroll-thumb"></div></div>
-</div>
-<div id="modeline"></div>
+<div id="workspace" tabindex="0"></div>
 <div id="completions"></div>
 <div id="echo"></div>
 
 <script>
 const screenEl = document.getElementById("screen");
 const modeEl = document.getElementById("modeline");
-const echoEl = document.getElementById("echo");
 let ws;
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onopen = () => {
     echoEl.textContent = "Connected";
-    screenEl.focus();
+    workspaceEl.focus();
     sendResize();
   };
   ws.onclose = () => {
@@ -75,10 +105,7 @@ function connect() {
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
     if (data.type === "render") {
-      renderRuns(data.runs || [], data.cursor, data.region, data.regionBg || "#5a5a5a");
-      updateScrollbar(data.totalLines, data.startLine, data.visLines);
-      latestState = { totalLines: data.totalLines, startLine: data.startLine, visLines: data.visLines };
-      modeEl.textContent = data.mode;
+      renderWorkspace(data.windows || []);
       renderMinibuffer(data.echo || "", data.mbActive, data.mbCursor, data.completions);
     }
   };
@@ -172,51 +199,234 @@ function renderRuns(runs, cursor, region, regionBg) {
   }
 }
 
-function getViewportGrid() {
-  const style = getComputedStyle(screenEl);
-  const availW = screenEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+const workspaceEl = document.getElementById("workspace");
+const compEl = document.getElementById("completions");
+const echoEl = document.getElementById("echo");
 
-  // Measure exact character width
+let paneStates = []; // stores { totalLines, startLine, visLines } per winId
+let activeDrag = null; // { winId, startOffset, lastOffset }
+let activeScrollDrag = null; // { winId, trackEl }
+
+function getViewportGrid() {
+  const style = getComputedStyle(workspaceEl);
+  // Create a temporary full-size dummy pane to measure exact character width and fitted rows
+  const dummyPane = document.createElement("div");
+  dummyPane.className = "emacs-pane";
+  dummyPane.style.cssText = "left:0;top:0;width:100%;height:100%;visibility:hidden;";
+  dummyPane.innerHTML = `<div class="pane-body"><div class="pane-screen"></div></div><div class="pane-modeline">M</div>`;
+  workspaceEl.appendChild(dummyPane);
+
+  const screen = dummyPane.querySelector(".pane-screen");
+  const sStyle = getComputedStyle(screen);
+  const availW = screen.clientWidth - parseFloat(sStyle.paddingLeft) - parseFloat(sStyle.paddingRight);
+
   const span = document.createElement("span");
   span.textContent = "MMMMMMMMMM";
-  span.style.visibility = "hidden";
-  screenEl.appendChild(span);
+  screen.appendChild(span);
   const charWidth = span.getBoundingClientRect().width / 10;
-  screenEl.removeChild(span);
+  screen.removeChild(span);
 
-  // Measure exact number of lines whose bottom fits inside screenEl's client rect
   const probe = document.createElement("div");
-  probe.style.position = "absolute";
-  probe.style.left = "0";
-  probe.style.top = style.paddingTop;
-  probe.style.visibility = "hidden";
-  probe.style.pointerEvents = "none";
-  probe.style.lineHeight = style.lineHeight;
-  probe.style.fontFamily = style.fontFamily;
-  probe.style.fontSize = style.fontSize;
-
+  probe.style.cssText = `position:absolute;left:0;top:${sStyle.paddingTop};line-height:${sStyle.lineHeight};`;
   let linesHtml = "";
-  for (let i = 0; i < 150; i++) {
-    linesHtml += `<div>M</div>`;
-  }
+  for (let i = 0; i < 150; i++) linesHtml += "<div>M</div>";
   probe.innerHTML = linesHtml;
-  screenEl.appendChild(probe);
+  screen.appendChild(probe);
 
-  // Available bottom inside screenEl (clientHeight already excludes horizontal scrollbar!)
-  const maxBottom = screenEl.getBoundingClientRect().top + screenEl.clientHeight - parseFloat(style.paddingBottom);
+  const maxBottom = screen.getBoundingClientRect().top + screen.clientHeight - parseFloat(sStyle.paddingBottom);
   let visRows = 0;
   for (const child of probe.children) {
-    if (child.getBoundingClientRect().bottom <= maxBottom + 0.5) {
-      visRows++;
-    } else {
-      break;
-    }
+    if (child.getBoundingClientRect().bottom <= maxBottom + 0.5) visRows++;
+    else break;
   }
-  screenEl.removeChild(probe);
 
+  workspaceEl.removeChild(dummyPane);
   const cols = Math.max(20, Math.floor(availW / charWidth));
   return { cols, visRows: Math.max(4, visRows) };
 }
+
+function getOffsetInScreen(screen, x, y) {
+  let rangeNode, rangeOffset;
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    rangeNode = pos.offsetNode;
+    rangeOffset = pos.offset;
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(x, y);
+    if (!range) return null;
+    rangeNode = range.startContainer;
+    rangeOffset = range.startOffset;
+  } else return null;
+
+  if (!screen.contains(rangeNode)) return null;
+  let total = 0;
+  const walker = document.createTreeWalker(screen, NodeFilter.SHOW_TEXT, null);
+  let node;
+  while ((node = walker.nextNode())) {
+    if (node === rangeNode) return total + rangeOffset;
+    total += node.textContent.length;
+  }
+  return total;
+}
+
+function renderWorkspace(windows) {
+  // Reuse existing pane DOM nodes when window count matches to preserve scrollLeft
+  while (workspaceEl.children.length > windows.length) {
+    workspaceEl.removeChild(workspaceEl.lastChild);
+  }
+  while (workspaceEl.children.length < windows.length) {
+    const pane = document.createElement("div");
+    pane.className = "emacs-pane";
+    pane.innerHTML = `
+      <div class="pane-body">
+        <div class="pane-screen"></div>
+        <div class="pane-vscroll"><div class="pane-vthumb"></div></div>
+      </div>
+      <div class="pane-modeline"></div>`;
+    workspaceEl.appendChild(pane);
+  }
+
+  paneStates = [];
+  windows.forEach((win, idx) => {
+    const pane = workspaceEl.children[idx];
+    pane.className = win.active ? "emacs-pane" : "emacs-pane inactive";
+    pane.style.left = `${win.left * 100}%`;
+    pane.style.top = `${win.top * 100}%`;
+    pane.style.width = `${win.width * 100}%`;
+    pane.style.height = `${win.height * 100}%`;
+
+    const screen = pane.querySelector(".pane-screen");
+    const vTrack = pane.querySelector(".pane-vscroll");
+    const vThumb = pane.querySelector(".pane-vthumb");
+    const modeEl = pane.querySelector(".pane-modeline");
+
+    renderRunsInto(screen, win.runs || [], win.cursor, win.region, win.regionBg || "#5a5a5a");
+    modeEl.textContent = win.mode || "";
+
+    // Update scrollbar thumb
+    const { totalLines, startLine, visLines } = win;
+    paneStates[idx] = { totalLines, startLine, visLines };
+    if (!totalLines || totalLines <= visLines) {
+      vThumb.style.top = "0%";
+      vThumb.style.height = "100%";
+    } else {
+      const hPct = Math.max(4, Math.min(100, (visLines / totalLines) * 100));
+      const prog = Math.min(1, Math.max(0, (startLine - 1) / Math.max(1, totalLines - visLines)));
+      vThumb.style.height = `${hPct}%`;
+      vThumb.style.top = `${prog * (100 - hPct)}%`;
+    }
+
+    // Bind per-pane mouse/wheel/scrollbar handlers once
+    if (!pane.dataset.bound) {
+      pane.dataset.bound = "1";
+      screen.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        workspaceEl.focus();
+        const winId = Array.prototype.indexOf.call(workspaceEl.children, pane);
+        const off = getOffsetInScreen(screen, e.clientX, e.clientY);
+        if (off !== null) {
+          activeDrag = { winId, screen, startOffset: off, lastOffset: off };
+          if (ws && ws.readyState === WebSocket.OPEN) ws.send(`MOUSE_CLICK ${winId} ${off}`);
+        }
+      });
+      screen.addEventListener("wheel", (e) => {
+        if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
+          e.preventDefault();
+          const winId = Array.prototype.indexOf.call(workspaceEl.children, pane);
+          const lines = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 35));
+          if (ws && ws.readyState === WebSocket.OPEN) ws.send(`SCROLL ${winId} ${lines}`);
+        }
+      }, { passive: false });
+      vTrack.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const winId = Array.prototype.indexOf.call(workspaceEl.children, pane);
+        activeScrollDrag = { winId, trackEl: vTrack };
+        scrollPaneToY(winId, vTrack, e.clientY);
+      });
+    }
+  });
+}
+
+function renderRunsInto(targetEl, runs, cursor, region, regionBg) {
+  const [regStart, regEnd] = Array.isArray(region) ? region : [-1, -1];
+  let html = "";
+  let pos = 0;
+  let cursorPlaced = false;
+
+  for (const [text, fg, bg, bold, italic] of runs) {
+    const runEnd = pos + text.length;
+    const cuts = new Set([pos, runEnd]);
+    if (regStart > pos && regStart < runEnd) cuts.add(regStart);
+    if (regEnd > pos && regEnd < runEnd) cuts.add(regEnd);
+    if (cursor > pos && cursor < runEnd) cuts.add(cursor);
+    if (cursor + 1 > pos && cursor + 1 < runEnd) cuts.add(cursor + 1);
+
+    const points = Array.from(cuts).sort((a, b) => a - b);
+    for (let i = 0; i < points.length - 1; i++) {
+      const segStart = points[i];
+      const segEnd = points[i + 1];
+      const slice = text.slice(segStart - pos, segEnd - pos);
+      const inRegion = regStart >= 0 && segStart >= regStart && segEnd <= regEnd;
+      const attr = styleAttr(fg, inRegion ? regionBg : bg, bold, italic);
+
+      if (!cursorPlaced && segStart === cursor) {
+        html += slice === "\n" ? `<span class="cursor"> </span>\n` : `<span class="cursor">${escapeHtml(slice)}</span>`;
+        cursorPlaced = true;
+      } else {
+        html += `<span${attr}>${escapeHtml(slice)}</span>`;
+      }
+    }
+    pos = runEnd;
+  }
+  if (!cursorPlaced) html += `<span class="cursor"> </span>`;
+  targetEl.innerHTML = html;
+
+  targetEl.scrollTop = 0;
+  const curEl = targetEl.querySelector(".cursor");
+  if (curEl) {
+    const curLeft = curEl.offsetLeft;
+    const curRight = curLeft + curEl.offsetWidth;
+    if (curRight > targetEl.scrollLeft + targetEl.clientWidth - 20) {
+      targetEl.scrollLeft = curRight - targetEl.clientWidth + 28;
+    } else if (curLeft < targetEl.scrollLeft) {
+      targetEl.scrollLeft = Math.max(0, curLeft - 14);
+    }
+  }
+}
+
+function scrollPaneToY(winId, trackEl, clientY) {
+  const st = paneStates[winId];
+  if (!st) return;
+  const rect = trackEl.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  const targetStart = Math.round(ratio * Math.max(1, st.totalLines - st.visLines)) + 1;
+  const delta = targetStart - st.startLine;
+  if (delta !== 0 && ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(`SCROLL ${winId} ${delta}`);
+  }
+}
+
+window.addEventListener("mousemove", (e) => {
+  if (activeDrag) {
+    const off = getOffsetInScreen(activeDrag.screen, e.clientX, e.clientY);
+    if (off !== null && off !== activeDrag.lastOffset && off !== activeDrag.startOffset) {
+      activeDrag.lastOffset = off;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(`MOUSE_DRAG ${activeDrag.winId} ${activeDrag.startOffset} ${off}`);
+      }
+    }
+  }
+  if (activeScrollDrag) {
+    scrollPaneToY(activeScrollDrag.winId, activeScrollDrag.trackEl, e.clientY);
+  }
+});
+
+window.addEventListener("mouseup", () => {
+  activeDrag = null;
+  activeScrollDrag = null;
+});
 
 function sendResize() {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -235,7 +445,7 @@ window.addEventListener("resize", () => {
 let lastClientH = 0;
 let lastClientW = 0;
 new ResizeObserver(() => {
-  if (screenEl.clientHeight !== lastClientH || screenEl.clientWidth !== lastClientW) {
+  if (worksaceEl.clientHeight !== lastClientH || worksaceEl.clientWidth !== lastClientW) {
     lastClientH = screenEl.clientHeight;
     lastClientW = screenEl.clientWidth;
     clearTimeout(resizeTimer);
@@ -353,22 +563,6 @@ function renderMinibuffer(echoText, mbActive, mbCursor, completionsText) {
   }
 }
 
-window.addEventListener("mousemove", (e) => {
-  if (dragStartOffset === null) return;
-  const offset = getOffsetAtPoint(e.clientX, e.clientY);
-  if (offset !== null && offset !== lastDragOffset && offset !== dragStartOffset) {
-    lastDragOffset = offset;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(`MOUSE_DRAG ${dragStartOffset} ${offset}`);
-    }
-  }
-});
-
-window.addEventListener("mouseup", () => {
-  dragStartOffset = null;
-  lastDragOffset = null;
-});
-
 // Mouse wheel / trackpad vertical scrolling
 screenEl.addEventListener("wheel", (e) => {
   if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
@@ -398,14 +592,6 @@ vTrack.addEventListener("mousedown", (e) => {
   e.preventDefault();
   draggingScrollbar = true;
   scrollToTrackY(e.clientY);
-});
-
-window.addEventListener("mousemove", (e) => {
-  if (draggingScrollbar) scrollToTrackY(e.clientY);
-});
-
-window.addEventListener("mouseup", () => {
-  draggingScrollbar = false;
 });
 
 window.addEventListener("keydown", (e) => {
