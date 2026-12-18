@@ -161,25 +161,47 @@ function renderRuns(runs, cursor, region, regionBg) {
 function getViewportGrid() {
   const style = getComputedStyle(screenEl);
   const availW = screenEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const availH = screenEl.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
 
+  // Measure exact character width
+  const span = document.createElement("span");
+  span.textContent = "MMMMMMMMMM";
+  span.style.visibility = "hidden";
+  screenEl.appendChild(span);
+  const charWidth = span.getBoundingClientRect().width / 10;
+  screenEl.removeChild(span);
+
+  // Measure exact number of lines whose bottom fits inside screenEl's client rect
   const probe = document.createElement("div");
-  probe.style.visibility = "hidden";
   probe.style.position = "absolute";
   probe.style.left = "0";
-  probe.style.top = "0";
-  probe.innerHTML = "<span>MMMMMMMMMM</span><br><span>M</span>";
+  probe.style.top = style.paddingTop;
+  probe.style.visibility = "hidden";
+  probe.style.pointerEvents = "none";
+  probe.style.lineHeight = style.lineHeight;
+  probe.style.fontFamily = style.fontFamily;
+  probe.style.fontSize = style.fontSize;
+
+  let linesHtml = "";
+  for (let i = 0; i < 150; i++) {
+    linesHtml += `<div>M</div>`;
+  }
+  probe.innerHTML = linesHtml;
   screenEl.appendChild(probe);
 
-  const charWidth = probe.firstChild.getBoundingClientRect().width / 10;
-  const twoLineHeight = probe.getBoundingClientRect().height;
-  const exactLineHeight = twoLineHeight / 2;
+  // Available bottom inside screenEl (clientHeight already excludes horizontal scrollbar!)
+  const maxBottom = screenEl.getBoundingClientRect().top + screenEl.clientHeight - parseFloat(style.paddingBottom);
+  let visRows = 0;
+  for (const child of probe.children) {
+    if (child.getBoundingClientRect().bottom <= maxBottom + 0.5) {
+      visRows++;
+    } else {
+      break;
+    }
+  }
   screenEl.removeChild(probe);
 
   const cols = Math.max(20, Math.floor(availW / charWidth));
-  // Subtract 2px safety margin so the last line never clips by 1px
-  const visRows = Math.max(4, Math.floor((availH - 2) / exactLineHeight));
-  return { cols, visRows };
+  return { cols, visRows: Math.max(4, visRows) };
 }
 
 function sendResize() {
