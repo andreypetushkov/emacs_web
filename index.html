@@ -87,9 +87,14 @@
 <div id="echo"></div>
 
 <script>
-const screenEl = document.getElementById("screen");
-const modeEl = document.getElementById("modeline");
+const workspaceEl = document.getElementById("workspace");
+const compEl = document.getElementById("completions");
+const echoEl = document.getElementById("echo");
+
 let ws;
+let paneStates = []; // stores { totalLines, startLine, visLines } per winId
+let activeDrag = null; // { winId, startOffset, lastOffset }
+let activeScrollDrag = null; // { winId, trackEl }
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
@@ -138,74 +143,6 @@ function updateScrollbar(totalLines, startLine, visLines) {
   vThumb.style.height = `${heightPct}%`;
   vThumb.style.top = `${progress * maxTop}%`;
 }
-
-function renderRuns(runs, cursor, region, regionBg) {
-  const [regStart, regEnd] = Array.isArray(region) ? region : [-1, -1];
-  let html = "";
-  let pos = 0;
-  let cursorPlaced = false;
-
-  for (const [text, fg, bg, bold, italic] of runs) {
-    const len = text.length;
-    const runEnd = pos + len;
-
-    // Collect split points inside this run for region start, region end, and cursor
-    const cuts = new Set([pos, runEnd]);
-    if (regStart > pos && regStart < runEnd) cuts.add(regStart);
-    if (regEnd > pos && regEnd < runEnd) cuts.add(regEnd);
-    if (cursor > pos && cursor < runEnd) cuts.add(cursor);
-    if (cursor + 1 > pos && cursor + 1 < runEnd) cuts.add(cursor + 1);
-
-    const points = Array.from(cuts).sort((a, b) => a - b);
-
-    for (let i = 0; i < points.length - 1; i++) {
-      const segStart = points[i];
-      const segEnd = points[i + 1];
-      const slice = text.slice(segStart - pos, segEnd - pos);
-      const inRegion = regStart >= 0 && segStart >= regStart && segEnd <= regEnd;
-      const effectiveBg = inRegion ? regionBg : bg;
-      const attr = styleAttr(fg, effectiveBg, bold, italic);
-
-      if (!cursorPlaced && segStart === cursor) {
-        if (slice === "\n") {
-          html += `<span class="cursor"> </span>\n`;
-        } else {
-          html += `<span class="cursor">${escapeHtml(slice)}</span>`;
-        }
-        cursorPlaced = true;
-      } else {
-        html += `<span${attr}>${escapeHtml(slice)}</span>`;
-      }
-    }
-    pos = runEnd;
-  }
-
-  if (!cursorPlaced) {
-    html += `<span class="cursor"> </span>`;
-  }
-  screenEl.innerHTML = html;
-  const curEl = screenEl.querySelector(".cursor");
-  screenEl.scrollTop = 0;
-  if (curEl) {
-    const curLeft = curEl.offsetLeft;
-    const curRight = curLeft + curEl.offsetWidth;
-    const viewLeft = screenEl.scrollLeft;
-    const viewRight = viewLeft + screenEl.clientWidth - 24;
-    if (curRight > viewRight) {
-      screenEl.scrollLeft = curRight - screenEl.clientWidth + 32;
-    } else if (curLeft < viewLeft) {
-      screenEl.scrollLeft = Math.max(0, curLeft - 16);
-    }
-  }
-}
-
-const workspaceEl = document.getElementById("workspace");
-const compEl = document.getElementById("completions");
-const echoEl = document.getElementById("echo");
-
-let paneStates = []; // stores { totalLines, startLine, visLines } per winId
-let activeDrag = null; // { winId, startOffset, lastOffset }
-let activeScrollDrag = null; // { winId, trackEl }
 
 function getViewportGrid() {
   const style = getComputedStyle(workspaceEl);
@@ -446,12 +383,12 @@ let lastClientH = 0;
 let lastClientW = 0;
 new ResizeObserver(() => {
   if (worksaceEl.clientHeight !== lastClientH || worksaceEl.clientWidth !== lastClientW) {
-    lastClientH = screenEl.clientHeight;
-    lastClientW = screenEl.clientWidth;
+    lastClientH = workspaceEl.clientHeight;
+    lastClientW = workspaceEl.clientWidth;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(sendResize, 50);
   }
-}).observe(screenEl);
+}).observe(workspaceEl);
 
 
 const SPECIAL_KEYS = {
@@ -490,57 +427,10 @@ function toEmacsKbd(e) {
   return mods + key;
 }
 
-  let latestState = { totalLines: 1, startLine: 1, visLines: 20 };
-
-// Inside ws.onmessage, right after updateScrollbar(...), save latestState:
-// latestState = { totalLines: data.totalLines, startLine: data.startLine, visLines: data.visLines };
-
-function getOffsetAtPoint(x, y) {
-  let rangeNode, rangeOffset;
-  if (document.caretPositionFromPoint) {
-    const pos = document.caretPositionFromPoint(x, y);
-    if (!pos) return null;
-    rangeNode = pos.offsetNode;
-    rangeOffset = pos.offset;
-  } else if (document.caretRangeFromPoint) {
-    const range = document.caretRangeFromPoint(x, y);
-    if (!range) return null;
-    rangeNode = range.startContainer;
-    rangeOffset = range.startOffset;
-  } else {
-    return null;
-  }
-
-  if (!screenEl.contains(rangeNode)) return null;
-
-  let total = 0;
-  const walker = document.createTreeWalker(screenEl, NodeFilter.SHOW_TEXT, null);
-  let node;
-  while ((node = walker.nextNode())) {
-    if (node === rangeNode) {
-      return total + rangeOffset;
-    }
-    total += node.textContent.length;
-  }
-  return total;
-}
+let latestState = { totalLines: 1, startLine: 1, visLines: 20 };
 
 let dragStartOffset = null;
 let lastDragOffset = null;
-
-screenEl.addEventListener("mousedown", (e) => {
-  if (e.button !== 0) return;
-  e.preventDefault();
-  screenEl.focus();
-  const offset = getOffsetAtPoint(e.clientX, e.clientY);
-  if (offset !== null) {
-    dragStartOffset = offset;
-    lastDragOffset = offset;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(`MOUSE_CLICK ${offset}`);
-    }
-  }
-});
 
 function renderMinibuffer(echoText, mbActive, mbCursor, completionsText) {
   if (completionsText) {
@@ -560,17 +450,6 @@ function renderMinibuffer(echoText, mbActive, mbCursor, completionsText) {
     echoEl.textContent = echoText || "";
   }
 }
-
-// Mouse wheel / trackpad vertical scrolling
-screenEl.addEventListener("wheel", (e) => {
-  if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
-    e.preventDefault();
-    const lines = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 35));
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(`SCROLL ${lines}`);
-    }
-  }
-}, { passive: false });
 
 // Click or drag on the custom vertical scrollbar
 const vTrack = document.getElementById("vscroll-track");
