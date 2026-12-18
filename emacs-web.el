@@ -363,6 +363,7 @@
             (error
              (setq emacs-web--pending-keys nil)
              (message "Web key error (%s): %s" line err))))
+          ))
     (emacs-web--send-state)))
 
 (defun emacs-web-start (&optional port)
