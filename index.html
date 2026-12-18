@@ -382,7 +382,7 @@ window.addEventListener("resize", () => {
 let lastClientH = 0;
 let lastClientW = 0;
 new ResizeObserver(() => {
-  if (worksaceEl.clientHeight !== lastClientH || worksaceEl.clientWidth !== lastClientW) {
+  if (workspaceEl.clientHeight !== lastClientH || workspaceEl.clientWidth !== lastClientW) {
     lastClientH = workspaceEl.clientHeight;
     lastClientW = workspaceEl.clientWidth;
     clearTimeout(resizeTimer);
