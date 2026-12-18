@@ -11,7 +11,7 @@
   }
   #screen {
     flex: 1; padding: 12px; white-space: pre; word-break: break-all;
-    overflow: hidden; outline: none; line-height: 1.4;
+    overflow-x: auto; overflow-y: hidden; outline: none; line-height: 1.4;
   }
   .cursor { background: #f5e0dc; color: #1e1e2e; }
   #modeline { background: #313244; color: #bac2de; padding: 3px 10px; font-weight: bold; }
@@ -108,6 +108,8 @@ function renderRuns(runs, cursor, region, regionBg) {
     html += `<span class="cursor"> </span>`;
   }
   screenEl.innerHTML = html;
+  const curEl = screenEl.querySelector(".cursor");
+  if (curEl) curEl.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function getViewportGrid() {
@@ -127,8 +129,7 @@ function getViewportGrid() {
   const availH = screenEl.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
 
   const cols = Math.max(20, Math.floor(availW / charWidth));
-  // Add +1 row for mode-line/minibuffer height accounted in Emacs frame rows
-  const rows = Math.max(5, Math.floor(availH / lineHeight) + 2);
+  const rows = Math.max(5, Math.floor(availH / lineHeight) + 1);
   return { cols, rows };
 }
 
