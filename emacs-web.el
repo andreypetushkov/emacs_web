@@ -317,7 +317,9 @@
 
                (echo (cond
                       (mb-win
-                       (emacs-web--buffer-text-with-overlays (window-buffer mb-win)))
+                       (concat
+                        (if emacs-web--prefix-arg (format "[C-u %s] " emacs-web--prefix-arg) "")
+                        (emacs-web--buffer-text-with-overlays (window-buffer mb-win))))
                       (emacs-web--pending-keys
                        (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
                       (emacs-web--prefix-arg
@@ -565,6 +567,8 @@
 			  (when (derived-mode-p 'term-mode)
 			    (setq emacs-web--term-scrolled nil))
                           (call-interactively binding)
+                          (when (active-minibuffer-window)
+                            (setq emacs-web--prefix-arg nil))
 			  (when (bound-and-true-p isearch-mode)
                             (dolist (w (window-list nil 'nomini))
                               (when (and (> (length (window-list nil 'nomini)) 1)
@@ -590,7 +594,8 @@
                       (setq emacs-web--pending-keys nil)
                       (message "%s is undefined" (key-description seq)))))))
             (error
-             (setq emacs-web--pending-keys nil)
+             (setq emacs-web--pending-keys nil
+                   emacs-web--prefix-arg nil)
              (message "Web key error (%s): %s" line err))))))
     (emacs-web--send-state)))
 
