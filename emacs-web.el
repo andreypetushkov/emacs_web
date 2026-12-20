@@ -268,6 +268,16 @@
                        (line-number-at-pos start t)))
          (vis-lines (with-current-buffer buf
                       (max 1 (- (line-number-at-pos end t) start-line))))
+         (mode (with-current-buffer buf
+                 (save-excursion
+                   (goto-char pt)
+                   (when (and (bound-and-true-p which-function-mode)
+                              (boundp 'which-func-table)
+                              (fboundp 'which-function))
+                     (puthash win (or (which-function) which-func-unknown) which-func-table))
+                   (format-mode-line mode-line-format
+                                     (if is-active 'mode-line 'mode-line-inactive)
+                                     win buf))))
          (mode (format-mode-line mode-line-format (if is-active 'mode-line 'mode-line-inactive) win buf)))
     `((id . ,idx)
       (active . ,(if is-active t :json-false))
@@ -611,7 +621,7 @@
   (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
   (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
   (unless custom-enabled-themes
-    (load-theme 'modus-vivendi t))
+    (load-theme 'modus-viviendi t))
   (clrhash emacs-web--face-cache)
   (when emacs-web--server (delete-process emacs-web--server))
   (setq emacs-web--server
