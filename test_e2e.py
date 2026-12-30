@@ -148,6 +148,60 @@ def test_typing_digits_and_no_duplication(page):
     assert "second line" in text
 
 
+def test_input_waits_for_complete_tcp_line(page):
+    # Emacs process filters may receive one protocol line in multiple chunks.
+    # Simulate a delayed newline and verify the partial chord isn't executed.
+    subprocess.run(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            '(emacs-web--handle-input emacs-web--client "x")',
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    page.wait_for_timeout(100)
+    assert "x" not in page.locator(".pane-screen").first.inner_text()
+
+    subprocess.run(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            '(emacs-web--handle-input emacs-web--client "\\n")',
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    page.wait_for_timeout(100)
+    assert "x" in page.locator(".pane-screen").first.inner_text()
+
+
+def test_function_keys_f1_through_f12(page):
+    for number in range(1, 13):
+        subprocess.run(
+            [
+                "emacsclient",
+                "-s",
+                DAEMON_NAME,
+                "-e",
+                f'(global-set-key (kbd "<f{number}>") '
+                f'(lambda () (interactive) (insert "[F{number}]")))',
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        page.keyboard.press(f"F{number}")
+
+    page.wait_for_timeout(150)
+    text = page.locator(".pane-screen").first.inner_text()
+    for number in range(1, 13):
+        assert f"[F{number}]" in text
+
+
 def test_universal_argument_prefix(page):
     for i in range(1, 12):
         page.keyboard.type(f"line {i}")

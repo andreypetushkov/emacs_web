@@ -395,9 +395,15 @@
   "Receive Emacs kbd strings and control commands separated by newlines."
   (setq emacs-web--client proc)
   (unwind-protect
-      (dolist (line (split-string string "
-" t))
-        (cond
+      (let* ((input (concat (or (process-get proc 'emacs-web--input-buffer) "")
+                            string))
+             (parts (split-string input (string 10))))
+        ;; TCP delivers a byte stream, not one callback per protocol line.
+        ;; Keep the last incomplete command until its newline arrives.
+        (process-put proc 'emacs-web--input-buffer (car (last parts)))
+        (dolist (line (butlast parts))
+          (unless (string-empty-p line)
+            (cond
          ((string= line "SYNC")
           (emacs-web--send-state))
 	 ((string-prefix-p "RESIZE " line)
@@ -606,7 +612,7 @@
             (error
              (setq emacs-web--pending-keys nil
                    emacs-web--prefix-arg nil)
-             (message "Web key error (%s): %s" line err))))))
+             (message "Web key error (%s): %s" line err))))))))
     (emacs-web--send-state)))
 
 (defun emacs-web-start (&optional port)
