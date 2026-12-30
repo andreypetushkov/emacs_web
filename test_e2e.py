@@ -328,6 +328,49 @@ def test_large_file_prompt_accepts_literal_choice(page, tmp_path):
     assert literal_state.strip() == "t"
 
 
+def test_list_packages_keeps_bridge_responsive(page):
+    # Users may disable package-menu-async in their init file. The web bridge
+    # must keep archive refresh asynchronous so the input filter stays live.
+    subprocess.run(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "(progn (setq package-menu-async nil "
+            "emacs-web-test-refresh-async nil) "
+            "(advice-add 'package-refresh-contents :before "
+            "(lambda (&optional async) "
+            "(setq emacs-web-test-refresh-async async))))",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    page.keyboard.press("Alt+x")
+    page.keyboard.type("list-packages")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
+
+    refresh_async = subprocess.check_output(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "emacs-web-test-refresh-async",
+        ],
+        text=True,
+    )
+    assert refresh_async.strip() == "t"
+
+    page.keyboard.press("Control+x")
+    page.keyboard.press("b")
+    page.keyboard.type("*scratch*")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    assert "*scratch*" in page.locator(".pane-modeline").first.inner_text()
+
+
 def test_isearch_from_point_and_cancel(page):
     page.keyboard.type("alpha first")
     page.keyboard.press("Enter")

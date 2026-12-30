@@ -422,6 +422,16 @@
 (with-eval-after-load 'term
   (advice-add 'term-emulate-terminal :after #'emacs-web--term-output-changed))
 
+(defun emacs-web--list-packages-async (orig-fun &rest args)
+  "Run `list-packages' with asynchronous archive refresh in the web UI."
+  (let ((package-menu-async t))
+    (apply orig-fun args)))
+
+(with-eval-after-load 'package
+  ;; A synchronous archive refresh blocks the network process filter and
+  ;; prevents the bridge from processing later input or sending renders.
+  (advice-add 'list-packages :around #'emacs-web--list-packages-async))
+
 ;;; Input Handling & Server Lifecycle
 
 (defun emacs-web--handle-input (proc string)
