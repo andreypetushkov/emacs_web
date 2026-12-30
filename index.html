@@ -429,10 +429,16 @@ function toEmacsKbd(e) {
 
   let key = SPECIAL_KEYS[e.key];
   if (!key) {
-    // `e.key` already contains the shifted character (for example `!` on
-    // Shift+1). Prefer it for printable keys instead of reconstructing it
-    // from `e.code`, whose modifier state may differ across browser events.
-    if (typeof e.key === "string" && e.key.length === 1) {
+    // Alt/Option can turn a physical letter into a different printable
+    // character (for example Option+x -> ≈). Emacs wants the physical key
+    // with its modifier, so use `code` for modified keys.
+    if ((e.altKey || e.metaKey || e.ctrlKey) && e.code && e.code.startsWith("Key")) {
+      key = e.code.slice(3).toLowerCase();
+      if (e.shiftKey && !e.ctrlKey) key = key.toUpperCase();
+    } else if ((e.altKey || e.metaKey || e.ctrlKey) && CODE_FALLBACKS[e.code]) {
+      key = CODE_FALLBACKS[e.code][e.shiftKey ? 1 : 0];
+    // For ordinary text, `e.key` preserves the shifted character such as `!`.
+    } else if (typeof e.key === "string" && e.key.length === 1) {
       key = e.key;
     } else if (e.code && e.code.startsWith("Digit")) {
       const digit = e.code.slice(5);
@@ -442,9 +448,6 @@ function toEmacsKbd(e) {
       } else {
         key = digit;
       }
-    } else if ((e.altKey || e.metaKey || e.ctrlKey) && e.code && e.code.startsWith("Key")) {
-      key = e.code.slice(3).toLowerCase();
-      if (e.shiftKey && !e.ctrlKey) key = key.toUpperCase();
     } else if ((!e.key || e.key === "Unidentified" || e.key === "Process") && CODE_FALLBACKS[e.code]) {
       key = CODE_FALLBACKS[e.code][e.shiftKey ? 1 : 0];
     } else {

@@ -231,6 +231,14 @@ def test_function_keys_f1_through_f12(page):
         assert f"[F{number}]" in text
 
 
+def test_alt_letter_uses_physical_key_when_alt_changes_character(page):
+    mapped = page.evaluate(
+        "toEmacsKbd(new KeyboardEvent('keydown', "
+        "{key: '≈', code: 'KeyX', altKey: true}))"
+    )
+    assert mapped == "M-x"
+
+
 def test_universal_argument_prefix(page):
     for i in range(1, 12):
         page.keyboard.type(f"line {i}")
@@ -278,6 +286,46 @@ def test_minus_is_insertable_in_mx_with_prefix_state(page):
     assert command_name.strip() == '"-"'
     page.keyboard.press("Control+g")
     page.wait_for_timeout(100)
+
+
+def test_large_file_prompt_accepts_literal_choice(page, tmp_path):
+    large_file = tmp_path / "large-for-emacs-web-test.txt"
+    large_file.write_text("literal visit confirmation\n")
+    subprocess.run(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            f'(progn (setq-default large-file-warning-threshold 1) '
+            f'(with-current-buffer (window-buffer (selected-window)) '
+            f'(setq default-directory "{large_file.parent}/")))',
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+    page.keyboard.press("Control+x")
+    page.keyboard.press("Control+f")
+    page.keyboard.type(large_file.name)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    prompt_text = page.locator("#echo").inner_text().lower()
+    assert "literally" in prompt_text
+    page.keyboard.press("l")
+    page.wait_for_timeout(200)
+    literal_state = subprocess.check_output(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            f'(let ((buffer (find-buffer-visiting "{large_file}"))) '
+            "(and buffer (with-current-buffer buffer find-file-literally)))",
+        ],
+        text=True,
+    )
+    assert literal_state.strip() == "t"
 
 
 def test_isearch_from_point_and_cancel(page):

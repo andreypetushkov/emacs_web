@@ -12,6 +12,7 @@
 (defvar emacs-web--dirty-timer nil)
 (defvar emacs-web--face-cache (make-hash-table :test 'equal))
 (defvar emacs-web--prefix-arg nil)
+(defvar emacs-web--choice-prompt nil)
 
 (defun emacs-web--clear-face-cache (&rest _)
   "Invalidate cached face styles after theme changes."
@@ -19,6 +20,20 @@
 
 (advice-add 'enable-theme :after #'emacs-web--clear-face-cache)
 (advice-add 'disable-theme :after #'emacs-web--clear-face-cache)
+
+(defun emacs-web--read-multiple-choice (orig prompt choices &optional help)
+  "Render PROMPT and let the next browser key answer `read-multiple-choice'."
+  (let ((emacs-web--choice-prompt
+         (concat (substring-no-properties prompt) "  "
+                 (mapconcat (lambda (choice)
+                              (format "[%c] %s" (car choice) (cadr choice)))
+                            choices "  "))))
+    (emacs-web--send-state)
+    (unwind-protect
+        (funcall orig prompt choices help)
+      (emacs-web--send-state))))
+
+(advice-add 'read-multiple-choice :around #'emacs-web--read-multiple-choice)
 
 ;;; Face & Color Resolution
 
@@ -336,6 +351,7 @@
                        (concat
                         (if emacs-web--prefix-arg (format "[C-u %s] " emacs-web--prefix-arg) "")
                         (emacs-web--buffer-text-with-overlays (window-buffer mb-win))))
+                      (emacs-web--choice-prompt emacs-web--choice-prompt)
                       (emacs-web--pending-keys
                        (concat (key-description (vconcat emacs-web--pending-keys)) "-"))
                       (emacs-web--prefix-arg
@@ -371,6 +387,10 @@
 (defun emacs-web--schedule-render ()
   "Send UI state at most once per 16ms (~60fps) for async buffer updates."
   (setq emacs-web--dirty-timer nil)
+  (emacs-web--send-state))
+
+(defun emacs-web--on-minibuffer-setup ()
+  "Render a newly opened minibuffer, including prompts nested in commands."
   (emacs-web--send-state))
 
 (defun emacs-web--on-buffer-change (_beg _end _len)
@@ -511,6 +531,11 @@
                  (interprogram-cut-function nil))
             (unless (equal text (car kill-ring))
               (kill-new text))))
+
+         (emacs-web--choice-prompt
+          (setq unread-command-events
+                (append unread-command-events
+                        (listify-key-sequence (kbd line)))))
 
          ((or (string= line "C-g") (string= line "C-G"))
           (setq emacs-web--pending-keys nil
@@ -666,6 +691,7 @@
          :family 'ipv4
          :filter #'emacs-web--handle-input))
   (add-hook 'post-command-hook #'emacs-web--send-state)
+  (add-hook 'minibuffer-setup-hook #'emacs-web--on-minibuffer-setup)
   (add-hook 'after-change-functions #'emacs-web--on-buffer-change)
   (message "emacs-web listening on 127.0.0.1:%d" (or port 9999)))
 
