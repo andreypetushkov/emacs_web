@@ -33,8 +33,19 @@ async def handle_ws(ws):
         except Exception as e:
             print("browser_to_emacs error:", e)
 
-    await asyncio.gather(emacs_to_browser(), browser_to_emacs())
+    tasks = [
+        asyncio.create_task(emacs_to_browser()),
+        asyncio.create_task(browser_to_emacs()),
+    ]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     writer.close()
+    await writer.wait_closed()
 
 if int(websockets.__version__.split(".", 1)[0]) >= 14:
     # websockets 14+ uses the new asyncio API, which expects a Response object

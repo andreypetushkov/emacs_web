@@ -180,6 +180,35 @@ def test_input_waits_for_complete_tcp_line(page):
     assert "x" in page.locator(".pane-screen").first.inner_text()
 
 
+def test_second_tcp_client_cannot_steal_active_session(page):
+    with socket.create_connection(("127.0.0.1", EMACS_PORT), timeout=1) as client:
+        client.sendall(b"C-u\n")
+        client.settimeout(1)
+        assert client.recv(1) == b""
+
+    prefix_state = subprocess.check_output(
+        ["emacsclient", "-s", DAEMON_NAME, "-e", "emacs-web--prefix-arg"],
+        text=True,
+    )
+    assert prefix_state.strip() == "nil"
+
+
+def test_theme_changes_clear_cached_face_styles(page):
+    cache_size = subprocess.check_output(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "(progn (puthash 'review-probe t emacs-web--face-cache) "
+            "(enable-theme (car custom-enabled-themes)) "
+            "(hash-table-count emacs-web--face-cache))",
+        ],
+        text=True,
+    )
+    assert cache_size.strip() == "0"
+
+
 def test_function_keys_f1_through_f12(page):
     for number in range(1, 13):
         subprocess.run(
@@ -226,6 +255,29 @@ def test_universal_argument_prefix(page):
 
     text = page.locator(".pane-screen").first.inner_text()
     assert ">>line 6" in text
+
+
+def test_minus_is_insertable_in_mx_with_prefix_state(page):
+    page.keyboard.press("Alt+x")
+    page.wait_for_timeout(100)
+    page.keyboard.press("Control+u")
+    page.keyboard.type("-")
+    page.wait_for_timeout(100)
+
+    command_name = subprocess.check_output(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "(with-current-buffer (window-buffer (active-minibuffer-window)) "
+            "(buffer-substring-no-properties (minibuffer-prompt-end) (point-max)))",
+        ],
+        text=True,
+    )
+    assert command_name.strip() == '"-"'
+    page.keyboard.press("Control+g")
+    page.wait_for_timeout(100)
 
 
 def test_isearch_from_point_and_cancel(page):

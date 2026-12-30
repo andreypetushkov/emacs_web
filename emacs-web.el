@@ -13,6 +13,13 @@
 (defvar emacs-web--face-cache (make-hash-table :test 'equal))
 (defvar emacs-web--prefix-arg nil)
 
+(defun emacs-web--clear-face-cache (&rest _)
+  "Invalidate cached face styles after theme changes."
+  (clrhash emacs-web--face-cache))
+
+(advice-add 'enable-theme :after #'emacs-web--clear-face-cache)
+(advice-add 'disable-theme :after #'emacs-web--clear-face-cache)
+
 ;;; Face & Color Resolution
 
 (defun emacs-web--color-to-hex (color)
@@ -277,8 +284,7 @@
                      (puthash win (or (which-function) which-func-unknown) which-func-table))
                    (format-mode-line mode-line-format
                                      (if is-active 'mode-line 'mode-line-inactive)
-                                     win buf))))
-         (mode (format-mode-line mode-line-format (if is-active 'mode-line 'mode-line-inactive) win buf)))
+                                     win buf)))))
     `((id . ,idx)
       (active . ,(if is-active t :json-false))
       (left . ,left)
@@ -388,14 +394,27 @@
                 term-width w)
           (when (and proc (process-live-p proc))
             (set-process-window-size proc h w)))))))
- 
+
+(defun emacs-web--term-output-changed (&rest _)
+  "Schedule a browser render after `term-emulate-terminal' updates its buffer."
+  (emacs-web--on-buffer-change nil nil nil))
+
+(with-eval-after-load 'term
+  (advice-add 'term-emulate-terminal :after #'emacs-web--term-output-changed))
+
 ;;; Input Handling & Server Lifecycle
 
 (defun emacs-web--handle-input (proc string)
   "Receive Emacs kbd strings and control commands separated by newlines."
-  (setq emacs-web--client proc)
-  (unwind-protect
-      (let* ((input (concat (or (process-get proc 'emacs-web--input-buffer) "")
+  (if (and emacs-web--client
+           (process-live-p emacs-web--client)
+           (not (eq proc emacs-web--client)))
+      ;; This bridge has one shared Emacs frame and one shared prefix state.
+      ;; Reject a concurrent connection instead of letting it steal input or renders.
+      (delete-process proc)
+    (setq emacs-web--client proc)
+    (unwind-protect
+        (let* ((input (concat (or (process-get proc 'emacs-web--input-buffer) "")
                             string))
              (parts (split-string input (string 10))))
         ;; TCP delivers a byte stream, not one callback per protocol line.
@@ -525,7 +544,8 @@
 		 ((consp emacs-web--prefix-arg) (list (* 4 (car emacs-web--prefix-arg))))
 		 ((eq emacs-web--prefix-arg '-) '(-4))
 		 (t '(4)))))
-	 ((and emacs-web--prefix-arg
+	 ((and (null (active-minibuffer-window))
+	       emacs-web--prefix-arg
                (null emacs-web--pending-keys)
                (member line '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "-")))
 	  (if (string= line "-")
@@ -566,7 +586,9 @@
                              (last-input-event ev)
                              (this-command binding)
                              (real-this-command binding)
-                             (current-prefix-arg emacs-web--prefix-arg)
+                             (current-prefix-arg
+                              (unless (active-minibuffer-window)
+                                emacs-web--prefix-arg))
                              (saved-pt (window-point target-win)))
                         (setq emacs-web--prefix-arg nil
                               prefix-arg nil)
@@ -613,7 +635,7 @@
              (setq emacs-web--pending-keys nil
                    emacs-web--prefix-arg nil)
              (message "Web key error (%s): %s" line err))))))))
-    (emacs-web--send-state)))
+      (emacs-web--send-state))))
 
 (defun emacs-web-start (&optional port)
   "Start the Emacs web bridge TCP server on PORT (default 9999)."
@@ -626,6 +648,11 @@
   (setq-default truncate-lines t)
   (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
   (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+  (when (and emacs-web--client (process-live-p emacs-web--client))
+    (delete-process emacs-web--client))
+  (setq emacs-web--client nil
+        emacs-web--pending-keys nil
+        emacs-web--prefix-arg nil)
   (unless custom-enabled-themes
     (load-theme 'modus-vivendi t))
   (clrhash emacs-web--face-cache)
@@ -637,16 +664,9 @@
          :host 'local
          :service (or port 9999)
          :family 'ipv4
-         :filter #'emacs-web--handle-input
-         :sentinel (lambda (proc _event)
-                     (when (process-live-p proc)
-                       (setq emacs-web--client proc)
-                       (emacs-web--send-state)))))
+         :filter #'emacs-web--handle-input))
   (add-hook 'post-command-hook #'emacs-web--send-state)
   (add-hook 'after-change-functions #'emacs-web--on-buffer-change)
-  (with-eval-after-load 'term
-    (advice-add 'term-emulate-terminal :after
-                (lambda (&rest _) (emacs-web--on-buffer-change nil nil nil))))  
   (message "emacs-web listening on 127.0.0.1:%d" (or port 9999)))
 
 (provide 'emacs-web)
