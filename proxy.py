@@ -5,7 +5,7 @@ import websockets
 
 EMACS_HOST = "127.0.0.1"
 EMACS_PORT = 9999
-HTTP_PORT = 8080
+HTTP_PORT = int(os.environ.get("HTTP_PORT", "8080"))
 
 HTML_PATH = os.path.join(os.path.dirname(__file__), "index.html")
 
@@ -36,12 +36,30 @@ async def handle_ws(ws):
     await asyncio.gather(emacs_to_browser(), browser_to_emacs())
     writer.close()
 
-async def process_request(path, request_headers):
-    if request_headers.get("Upgrade", "").lower() != "websocket":
-        with open(HTML_PATH, "rb") as f:
-            body = f.read()
-        return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8")], body
-    return None
+if int(websockets.__version__.split(".", 1)[0]) >= 14:
+    # websockets 14+ uses the new asyncio API, which expects a Response object
+    # and passes the connection and Request instead of path and headers.
+    from websockets.datastructures import Headers
+    from websockets.http11 import Response
+
+    async def process_request(connection, request):
+        if request.headers.get("Upgrade", "").lower() != "websocket":
+            with open(HTML_PATH, "rb") as f:
+                body = f.read()
+            return Response(
+                HTTPStatus.OK,
+                "OK",
+                Headers([("Content-Type", "text/html; charset=utf-8")]),
+                body,
+            )
+        return None
+else:
+    async def process_request(path, request_headers):
+        if request_headers.get("Upgrade", "").lower() != "websocket":
+            with open(HTML_PATH, "rb") as f:
+                body = f.read()
+            return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8")], body
+        return None
 
 async def main():
     async with websockets.serve(

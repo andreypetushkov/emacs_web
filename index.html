@@ -426,7 +426,12 @@ function toEmacsKbd(e) {
 
   let key = SPECIAL_KEYS[e.key];
   if (!key) {
-    if (e.code && e.code.startsWith("Digit")) {
+    // `e.key` already contains the shifted character (for example `!` on
+    // Shift+1). Prefer it for printable keys instead of reconstructing it
+    // from `e.code`, whose modifier state may differ across browser events.
+    if (typeof e.key === "string" && e.key.length === 1) {
+      key = e.key;
+    } else if (e.code && e.code.startsWith("Digit")) {
       const digit = e.code.slice(5);
       const shiftedDigits = [")", "!", "@", "#", "$", "%", "^", "&", "*", "("];
       if (!e.altKey && !e.metaKey && !e.ctrlKey && e.shiftKey) {

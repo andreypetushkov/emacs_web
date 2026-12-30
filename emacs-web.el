@@ -621,7 +621,7 @@
   (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
   (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
   (unless custom-enabled-themes
-    (load-theme 'modus-viviendi t))
+    (load-theme 'modus-vivendi t))
   (clrhash emacs-web--face-cache)
   (when emacs-web--server (delete-process emacs-web--server))
   (setq emacs-web--server

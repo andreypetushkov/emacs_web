@@ -44,6 +44,10 @@ def emacs_web_stack():
         ],
         check=True,
         env=env,
+        # Emacs daemon startup can leave inherited stdout/stderr descriptors
+        # open, causing subprocess.run() to wait forever for EOF.
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     wait_for_port(EMACS_PORT)
 
@@ -80,7 +84,7 @@ def page(emacs_web_stack):
             "-s",
             DAEMON_NAME,
             "-e",
-            "(progn (delete-other-windows) (switch-to-buffer \"*scratch*\") (erase-buffer) (insert \"\\n\") (setq emacs-web--prefix-arg nil emacs-web--pending-keys nil))",
+            "(progn (delete-other-windows) (switch-to-buffer \"*scratch*\") (erase-buffer) (setq emacs-web--prefix-arg nil emacs-web--pending-keys nil))",
         ],
         check=True,
         stdout=subprocess.DEVNULL,
@@ -191,8 +195,8 @@ def test_isearch_from_point_and_cancel(page):
     page.wait_for_timeout(150)
     assert "I-search" in page.locator("#echo").inner_text()
 
-    # Arrow right exits isearch keeping cursor at match ("alpha third")
-    page.keyboard.press("ArrowRight")
+    # Enter exits isearch at the end of the match ("alpha" in "alpha third")
+    page.keyboard.press("Enter")
     page.keyboard.type("!")
     page.wait_for_timeout(150)
 
