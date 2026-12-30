@@ -429,10 +429,17 @@ function toEmacsKbd(e) {
 
   let key = SPECIAL_KEYS[e.key];
   if (!key) {
+    // Alt can also change the reported character for number-row keys. Use
+    // the physical key and its shifted US symbol so M-1 and M-! stay stable.
+    if ((e.altKey || e.metaKey || e.ctrlKey) && e.code && e.code.startsWith("Digit")) {
+      const digit = e.code.slice(5);
+      const shiftedDigits = [")", "!", "@", "#", "$", "%", "^", "&", "*", "("];
+      key = e.shiftKey ? (shiftedDigits[parseInt(digit, 10)] || digit) : digit;
+    }
     // Alt/Option can turn a physical letter into a different printable
     // character (for example Option+x -> ≈). Emacs wants the physical key
     // with its modifier, so use `code` for modified keys.
-    if ((e.altKey || e.metaKey || e.ctrlKey) && e.code && e.code.startsWith("Key")) {
+    else if ((e.altKey || e.metaKey || e.ctrlKey) && e.code && e.code.startsWith("Key")) {
       key = e.code.slice(3).toLowerCase();
       if (e.shiftKey && !e.ctrlKey) key = key.toUpperCase();
     } else if ((e.altKey || e.metaKey || e.ctrlKey) && CODE_FALLBACKS[e.code]) {

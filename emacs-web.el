@@ -7,12 +7,28 @@
 
 (defvar emacs-web--client nil)
 (defvar emacs-web--server nil)
+(defvar emacs-web--debug-log (getenv "EMACS_WEB_DEBUG_LOG")
+  "Optional file path for bridge diagnostics.")
 (defvar emacs-web--pending-keys nil)
 (defvar emacs-web--viewport-rows nil)
 (defvar emacs-web--dirty-timer nil)
 (defvar emacs-web--face-cache (make-hash-table :test 'equal))
 (defvar emacs-web--prefix-arg nil)
 (defvar emacs-web--choice-prompt nil)
+
+(defun emacs-web--trace (event &rest details)
+  "Append EVENT and DETAILS to `emacs-web--debug-log' when configured."
+  (when emacs-web--debug-log
+    (condition-case nil
+        (write-region
+         (format-time-string "%Y-%m-%dT%H:%M:%S%z ") nil
+         emacs-web--debug-log t 'silent nil nil)
+      (error nil))
+    (condition-case nil
+        (write-region
+         (concat (format "[emacs-web] %s %S\n" event details)) nil
+         emacs-web--debug-log t 'silent nil nil)
+      (error nil))))
 
 (defun emacs-web--clear-face-cache (&rest _)
   "Invalidate cached face styles after theme changes."
@@ -318,6 +334,7 @@
 (defun emacs-web--send-state ()
   "Serialize all visible windows and minibuffer/echo area as JSON."
   (when (and emacs-web--client (process-live-p emacs-web--client))
+    (emacs-web--trace 'render-start)
     (when emacs-web--dirty-timer
       (cancel-timer emacs-web--dirty-timer)
       (setq emacs-web--dirty-timer nil))
@@ -337,7 +354,11 @@
                      1))
                (win-payloads (let ((i 0) res)
                                (dolist (w wins)
+                                 (emacs-web--trace 'window-render-start
+                                                   (buffer-name (window-buffer w)) i)
                                  (push (emacs-web--serialize-window w i active-win reg-bg min-top fh) res)
+                                 (emacs-web--trace 'window-render-done
+                                                   (buffer-name (window-buffer w)) i)
                                  (setq i (1+ i)))
                                (vconcat (nreverse res))))
                (mb-win (active-minibuffer-window))
@@ -369,8 +390,10 @@
                            (mbCursor . ,mb-cursor)
                            (completions . ,completions)))))
           (process-send-string emacs-web--client (concat payload "
-")))
+"))
+          (emacs-web--trace 'render-done))
       (error
+       (emacs-web--trace 'render-error err)
        (message "emacs-web--send-state error: %s" err)))))
 
 ;;; Clipboard & Async Buffer Updates
@@ -419,18 +442,33 @@
   "Schedule a browser render after `term-emulate-terminal' updates its buffer."
   (emacs-web--on-buffer-change nil nil nil))
 
+(defun emacs-web--client-sentinel (proc event)
+  "Record lifecycle changes for PROC in the optional debug log."
+  (emacs-web--trace 'client-status (process-status proc) (string-trim event)))
+
 (with-eval-after-load 'term
   (advice-add 'term-emulate-terminal :after #'emacs-web--term-output-changed))
 
 (defun emacs-web--list-packages-async (orig-fun &rest args)
   "Run `list-packages' with asynchronous archive refresh in the web UI."
-  (let ((package-menu-async t))
-    (apply orig-fun args)))
+  (emacs-web--trace 'list-packages-start package-menu-async args)
+  (unwind-protect
+      (let ((package-menu-async t))
+        (apply orig-fun args))
+    (emacs-web--trace 'list-packages-done)))
+
+(defun emacs-web--trace-package-refresh (orig-fun &optional async &rest args)
+  "Trace package archive refresh around ORIG-FUN."
+  (emacs-web--trace 'package-refresh-start async)
+  (unwind-protect
+      (apply orig-fun async args)
+    (emacs-web--trace 'package-refresh-done)))
 
 (with-eval-after-load 'package
   ;; A synchronous archive refresh blocks the network process filter and
   ;; prevents the bridge from processing later input or sending renders.
-  (advice-add 'list-packages :around #'emacs-web--list-packages-async))
+  (advice-add 'list-packages :around #'emacs-web--list-packages-async)
+  (advice-add 'package-refresh-contents :around #'emacs-web--trace-package-refresh))
 
 ;;; Input Handling & Server Lifecycle
 
@@ -443,6 +481,7 @@
       ;; Reject a concurrent connection instead of letting it steal input or renders.
       (delete-process proc)
     (setq emacs-web--client proc)
+    (set-process-sentinel proc #'emacs-web--client-sentinel)
     (unwind-protect
         (let* ((input (concat (or (process-get proc 'emacs-web--input-buffer) "")
                             string))
@@ -452,6 +491,15 @@
         (process-put proc 'emacs-web--input-buffer (car (last parts)))
         (dolist (line (butlast parts))
           (unless (string-empty-p line)
+            (emacs-web--trace
+             'input-line
+             (cond ((string= line "SYNC") 'sync)
+                   ((string-prefix-p "RESIZE " line) 'resize)
+                   ((string-prefix-p "MOUSE_" line) 'mouse)
+                   ((string-prefix-p "SCROLL " line) 'scroll)
+                   ((string-prefix-p "PASTE " line) 'paste)
+                   ((string-prefix-p "SET_CLIP " line) 'clipboard)
+                   (t 'keyboard)))
             (cond
          ((string= line "SYNC")
           (emacs-web--send-state))
@@ -570,6 +618,19 @@
                         (set-window-point target-win (point)))
                       (isearch-done t t))
                   (deactivate-mark))))))
+         ((and (null (active-minibuffer-window))
+               (null emacs-web--pending-keys)
+               (eq (key-binding (kbd line) t) 'digit-argument)
+               (string-match "\\AM-\\([0-9]\\)\\'" line))
+          (let ((digit (string-to-number (match-string 1 line))))
+            (setq emacs-web--prefix-arg
+                  (cond
+                   ((numberp emacs-web--prefix-arg)
+                    (if (< emacs-web--prefix-arg 0)
+                        (- (* (- emacs-web--prefix-arg) 10) digit)
+                      (+ (* emacs-web--prefix-arg 10) digit)))
+                   ((eq emacs-web--prefix-arg '-) (- digit))
+                   (t digit)))))
          
 	 ((string= line "C-u")
 	  (setq emacs-web--pending-keys nil)

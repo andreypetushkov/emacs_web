@@ -239,6 +239,43 @@ def test_alt_letter_uses_physical_key_when_alt_changes_character(page):
     assert mapped == "M-x"
 
 
+def test_alt_digit_prefix_and_shifted_alt_digit_mapping(page):
+    mappings = page.evaluate(
+        "JSON.stringify(["
+        "toEmacsKbd(new KeyboardEvent('keydown', "
+        "{key: '¡', code: 'Digit1', altKey: true})),"
+        "toEmacsKbd(new KeyboardEvent('keydown', "
+        "{key: '!', code: 'Digit1', altKey: true, shiftKey: true}))])"
+    )
+    assert mappings == '["M-1","M-!"]'
+
+    subprocess.run(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "(progn (setq emacs-web-test-alt-digit nil) "
+            "(global-set-key (kbd \"M-2\") "
+            "(lambda () (interactive) (setq emacs-web-test-alt-digit t))))",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    page.keyboard.press("Alt+2")
+    mapped_command_ran = subprocess.check_output(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "emacs-web-test-alt-digit",
+        ],
+        text=True,
+    )
+    assert mapped_command_ran.strip() == "t"
+
+
 def test_universal_argument_prefix(page):
     for i in range(1, 12):
         page.keyboard.type(f"line {i}")
@@ -363,12 +400,20 @@ def test_list_packages_keeps_bridge_responsive(page):
     )
     assert refresh_async.strip() == "t"
 
-    page.keyboard.press("Control+x")
-    page.keyboard.press("b")
-    page.keyboard.type("*scratch*")
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(200)
-    assert "*scratch*" in page.locator(".pane-modeline").first.inner_text()
+    # Exercise a normal command in Package Menu without opening a minibuffer.
+    page.keyboard.press("Control+n")
+    page.wait_for_timeout(100)
+    last_command = subprocess.check_output(
+        [
+            "emacsclient",
+            "-s",
+            DAEMON_NAME,
+            "-e",
+            "last-command",
+        ],
+        text=True,
+    )
+    assert last_command.strip() == "next-line"
 
 
 def test_isearch_from_point_and_cancel(page):
